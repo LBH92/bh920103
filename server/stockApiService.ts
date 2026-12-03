@@ -224,9 +224,15 @@ export const TRACKED_STOCKS = [
   { symbol: 'META', ticker: 'META', name: '메타 플랫폼스', market: 'US' as const, sector: 'SNS / 메타버스', currency: 'USD' as const, exchange: 'NASDAQ' },
 ];
 
+function yahooQuoteTime(seconds: unknown): string | undefined {
+  if (typeof seconds !== 'number' || seconds <= 0) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
 export interface FetchStockResult {
   stock: Stock | null;
-  dataSource: 'kiwoom' | 'yahoo' | 'mock';
+  dataSource: NonNullable<Stock['dataSource']> | 'cache';
 }
 
 export interface FetchAllStocksResult {
@@ -325,7 +331,7 @@ export async function fetchRealStockDataWithSource(symbol: string): Promise<Fetc
         };
         const validStock = validateAndPreserveStock(symbol, stock);
         if (validStock) {
-          const result: FetchStockResult = { stock: validStock, dataSource: 'kiwoom' };
+          const result: FetchStockResult = { stock: validStock, dataSource: validStock.dataSource ?? 'cache' };
           setInCache(cacheKey, result, 5000);
           return result;
         }
@@ -417,8 +423,8 @@ export async function fetchRealStockDataWithSource(symbol: string): Promise<Fetc
         const marketCap = isUS ? Math.round((price * (volume * 50)) / 100000000) : (masterItem?.marketCap || Math.round((price * 500000000) / 100000000));
 
         // Delay status check for US markets
-        const delayStatus = isUS ? 'delayed_15m' : undefined;
-        const delayLabel = isUS ? '15분 지연 (정규장 23:30~06:00 KST)' : undefined;
+        const delayStatus = isUS ? 'delayed_15m' : 'delayed';
+        const delayLabel = isUS ? '15분 지연 (정규장 23:30~06:00 KST)' : 'Yahoo 대체 시세 (지연)';
 
         const stock: Stock = {
           symbol: isUS ? symbol.toUpperCase() : symbol,
@@ -453,12 +459,12 @@ export async function fetchRealStockDataWithSource(symbol: string): Promise<Fetc
           delayStatus,
           delayLabel,
           dataSource: 'yahoo',
-          lastUpdated: new Date().toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }),
+          lastUpdated: meta.regularMarketPrice != null ? yahooQuoteTime(meta.regularMarketTime) : undefined,
         };
 
         const validStock = validateAndPreserveStock(symbol, stock);
         if (validStock) {
-          const fetchResult: FetchStockResult = { stock: validStock, dataSource: 'yahoo' };
+          const fetchResult: FetchStockResult = { stock: validStock, dataSource: validStock.dataSource ?? 'cache' };
           setInCache(cacheKey, fetchResult, 10000);
           return fetchResult;
         }
@@ -480,7 +486,7 @@ export async function fetchRealStockDataWithSource(symbol: string): Promise<Fetc
 
   const lastValid = lastValidStockCache.get(symbol);
   if (lastValid) {
-    return { stock: { ...lastValid, isStale: true, delayLabel: '최근 정상 시세 유지' }, dataSource: 'yahoo' };
+    return { stock: { ...lastValid, isStale: true, delayLabel: '최근 정상 시세 유지' }, dataSource: lastValid.dataSource ?? 'cache' };
   }
 
   // 4. Mock fallback (ONLY if source is NOT REAL)
@@ -713,8 +719,8 @@ export async function fetchRealIndicesWithSource(): Promise<FetchIndicesResult> 
               const json = await res.json();
               const chartRes = json.chart?.result?.[0];
               const meta = chartRes?.meta;
-              if (meta) {
-                const val = Number((meta.regularMarketPrice || def.defaultVal).toFixed(2));
+              if (Number.isFinite(meta?.regularMarketPrice) && meta.regularMarketPrice > 0) {
+                const val = Number(meta.regularMarketPrice.toFixed(2));
                 const rawCloses: any[] = chartRes?.indicators?.quote?.[0]?.close || [];
                 const validCloses = rawCloses.filter((c: any): c is number => typeof c === 'number' && Number.isFinite(c) && c > 0);
                 let rawPrev =
@@ -746,7 +752,7 @@ export async function fetchRealIndicesWithSource(): Promise<FetchIndicesResult> 
                   advanceCount: 450,
                   declineCount: 380,
                   sparkline: [prev, val],
-                  lastUpdated: nowFormatted,
+                  lastUpdated: yahooQuoteTime(meta.regularMarketTime),
                   dataSource: 'yahoo',
                   isStale: false,
                 };
