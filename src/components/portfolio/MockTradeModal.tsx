@@ -169,6 +169,8 @@ export const MockTradeModal: React.FC<MockTradeModalProps> = ({
           exchangeRate: fxCheck.valid && fxCheck.rate ? fxCheck.rate : undefined,
           idempotencyKey,
           quoteTimestamp: quote?.quoteTimestamp,
+          quoteSource: quote?.provider,
+          isDelayedQuote: quote ? !quote.isRealtime : undefined,
         });
 
         if (order.status === 'FILLED') {
@@ -189,6 +191,8 @@ export const MockTradeModal: React.FC<MockTradeModalProps> = ({
           exchangeRate: fxCheck.valid && fxCheck.rate ? fxCheck.rate : undefined,
           idempotencyKey,
           quoteTimestamp: quote?.quoteTimestamp,
+          quoteSource: quote?.provider,
+          isDelayedQuote: quote ? !quote.isRealtime : undefined,
         });
 
         if (order.status === 'FILLED') {

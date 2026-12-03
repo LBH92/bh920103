@@ -51,6 +51,21 @@ import { globalMarketClient } from './globalMarketClient';
 import { validateMarketTradingHours } from '../utils/marketHours';
 import { formatMoney, inferFiatCurrency, inferStockExchange, roundByCurrency } from '../utils/currency';
 
+interface OrderQuoteMetadata {
+  quoteSource?: string;
+  quoteTimestamp?: number | string;
+  isDelayedQuote?: boolean;
+}
+
+function orderQuoteMetadata(params: OrderQuoteMetadata) {
+  const time = new Date(params.quoteTimestamp ?? NaN);
+  return {
+    quoteSource: params.quoteSource || '출처 미확인',
+    ...(Number.isFinite(time.getTime()) && { quoteTimestamp: time.toISOString() }),
+    ...(params.isDelayedQuote !== undefined && { isDelayedQuote: params.isDelayedQuote }),
+  };
+}
+
 const STORAGE_KEYS = {
   VIRTUAL_HOLDINGS: 'bd_virtual_holdings',
   VIRTUAL_TRADES: 'bd_virtual_trades',
@@ -655,8 +670,7 @@ export const portfolioService = {
       reason?: string;
       exchangeRate?: number;
       idempotencyKey?: string;
-      quoteTimestamp?: number | string;
-    }
+    } & OrderQuoteMetadata
   ): Promise<MockOrder> {
     const { symbol, name, market, price, quantity, reason, orderKind = 'LIMIT', idempotencyKey, quoteTimestamp } = params;
     const currency = inferFiatCurrency(symbol, market, params.currency);
@@ -913,9 +927,7 @@ export const portfolioService = {
             currency,
             exchangeRate: params.exchangeRate,
             idempotencyKey,
-            quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-            quoteTimestamp: new Date().toISOString(),
-            isDelayedQuote: false,
+            ...orderQuoteMetadata(params),
             fills,
           };
 
@@ -1013,9 +1025,7 @@ export const portfolioService = {
       currency,
       exchangeRate: params.exchangeRate,
       idempotencyKey,
-      quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-      quoteTimestamp: new Date().toISOString(),
-      isDelayedQuote: false,
+      ...orderQuoteMetadata(params),
       fills,
     };
 
@@ -1043,8 +1053,7 @@ export const portfolioService = {
       reason?: string;
       exchangeRate?: number;
       idempotencyKey?: string;
-      quoteTimestamp?: number | string;
-    }
+    } & OrderQuoteMetadata
   ): Promise<MockOrder> {
     const { symbol, price, quantity, reason, orderKind = 'LIMIT', idempotencyKey, quoteTimestamp } = params;
 
@@ -1260,9 +1269,7 @@ export const portfolioService = {
             currency,
             exchangeRate: params.exchangeRate,
             idempotencyKey,
-            quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-            quoteTimestamp: new Date().toISOString(),
-            isDelayedQuote: false,
+            ...orderQuoteMetadata(params),
             fills,
           };
 
@@ -1356,9 +1363,7 @@ export const portfolioService = {
       currency,
       exchangeRate: params.exchangeRate,
       idempotencyKey,
-      quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-      quoteTimestamp: new Date().toISOString(),
-      isDelayedQuote: false,
+      ...orderQuoteMetadata(params),
     };
 
     saveLocal(STORAGE_KEYS.MOCK_ACCOUNT, updatedAccount);
