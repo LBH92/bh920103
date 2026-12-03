@@ -1399,13 +1399,14 @@ export const portfolioService = {
         const isUS = resolvedCurrency === 'USD';
 
         const isLiveExchange = stock.dataSource === 'kiwoom' || stock.dataSource === 'upbit' || stock.dataSource === 'binance';
+        const live = !isUS && isLiveExchange && !stock.isStale && stock.quoteAvailable !== false;
         const resolvedProvider = stock.dataSource === 'yahoo'
           ? 'Yahoo Finance API'
           : stock.dataSource === 'upbit'
           ? 'Upbit API'
           : stock.dataSource === 'binance'
           ? 'Binance API'
-          : (isUS ? 'Yahoo Finance API' : '키움증권 실전 API');
+          : stock.dataSource === 'kiwoom' ? '키움증권 API' : stock.dataSource === 'mock' ? '모의 데이터' : '출처 미확인';
 
         return {
           symbol: stock.symbol,
@@ -1416,12 +1417,12 @@ export const portfolioService = {
           currency: resolvedCurrency,
           market: stock.market,
           exchange: resolvedExchange,
-          delayLabel: stock.delayLabel || (isUS ? '15분 지연 시세' : (stock.dataSource === 'yahoo' ? '대체 시세 (지연)' : '실시간 체결가')),
-          isRealtime: !isUS && isLiveExchange,
+          delayLabel: live ? (stock.delayLabel || '실시간 체결가') : '지연·참고 시세',
+          isRealtime: live,
           provider: resolvedProvider,
-          status: stock.isStale || stock.dataSource === 'yahoo' ? 'delayed' : 'ok',
-          asOf: stock.lastUpdated || new Date().toLocaleTimeString('ko-KR'),
-          quoteTimestamp: Date.now(),
+          status: stock.quoteAvailable === false ? 'unavailable' : live ? 'ok' : 'delayed',
+          asOf: stock.lastUpdated || '시각 미확인',
+          quoteTimestamp: Date.parse(stock.lastUpdated || '') || undefined,
           bestAskPrice,
           bestBidPrice,
         };
@@ -1451,8 +1452,8 @@ export const portfolioService = {
           isRealtime: false,
           provider: foundGlobal.provider || 'Yahoo Finance Public API',
           status: foundGlobal.status || 'ok',
-          asOf: foundGlobal.lastUpdated || new Date().toLocaleTimeString('ko-KR'),
-          quoteTimestamp: Date.now(),
+          asOf: foundGlobal.lastUpdated || '시각 미확인',
+          quoteTimestamp: Date.parse(foundGlobal.lastUpdated || '') || undefined,
           bestAskPrice: foundGlobal.value,
           bestBidPrice: foundGlobal.value,
         };

@@ -1127,7 +1127,7 @@ export interface QuoteResult {
   provider: string;
   status: 'ok' | 'delayed' | 'error' | 'unavailable';
   asOf: string;
-  quoteTimestamp: number;
+  quoteTimestamp?: number;
   bestAskPrice: number;
   bestBidPrice: number;
 }

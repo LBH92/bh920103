@@ -84,9 +84,8 @@ export const MockTradeModal: React.FC<MockTradeModalProps> = ({
             delayLabel: '조회 시세 (지연 가능)',
             isRealtime: false,
             provider: fallbackCurrency === 'USD' ? '글로벌 시세 데이터' : '대체 시세 데이터',
-            status: 'ok',
-            asOf: new Date().toLocaleTimeString('ko-KR'),
-            quoteTimestamp: Date.now(),
+            status: 'delayed',
+            asOf: '시각 미확인',
             bestAskPrice: defaultPrice,
             bestBidPrice: defaultPrice,
           });
