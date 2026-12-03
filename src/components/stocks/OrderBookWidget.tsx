@@ -14,8 +14,6 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
   const [change, setChange] = useState<number>(stock.change);
   const [changePercent, setChangePercent] = useState<number>(stock.changePercent);
   const [volume, setVolume] = useState<number>(stock.volume);
-  const [isRealtime, setIsRealtime] = useState<boolean>(false);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [viewMode, setViewMode] = useState<'10' | '5'>('10');
 
   // Helper for defensive number formatting
@@ -42,24 +40,18 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
     setChange(stock.change);
     setChangePercent(stock.changePercent);
     setVolume(stock.volume);
-    setLastUpdated(new Date());
   }, [stock.symbol, stock.price, stock.change, stock.changePercent, stock.volume]);
 
   // Connect to Real-time Order Book and Execution Tick via Kiwoom WebSocket & SSE
   useEffect(() => {
     let isSubscribed = true;
     setOrderBook(null);
-    setIsRealtime(false);
+    let receivedDepth = false;
 
     // 1. Initial REST fetch for Order Book
     stockRepository.getOrderBook(stock.symbol).then(data => {
-      if (!isSubscribed || !data) return;
-      if (Array.isArray(data.asks) && data.asks.length > 0) {
-        setOrderBook(data);
-        setLastUpdated(new Date());
-      } else {
-        setOrderBook(data);
-      }
+      if (!isSubscribed || receivedDepth || !data) return;
+      setOrderBook(data);
       if (data.currentPrice && data.currentPrice > 0) {
         setCurrentPrice(data.currentPrice);
       }
@@ -76,14 +68,14 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
         if (stock.price > 0 && samplePrice && Math.abs(samplePrice - stock.price) / stock.price > 0.10) {
           return;
         }
+        receivedDepth = true;
         setOrderBook(realtimeOrderBook);
-        setIsRealtime(true);
       }
     });
 
     // 3. Subscribe to Real-time Execution Tick (Kiwoom WS H0STCNT0) for 현재가 / 등락률 / 거래량
     const unsubExecution = stockRepository.subscribeExecutionTick?.(stock.symbol, (tick: any) => {
-      if (tick?.source === 'SIMULATED') return;
+      if (!tick || tick.source === 'SIMULATED') return;
       if (stock.price > 0 && tick.price > 0 && Math.abs(tick.price - stock.price) / stock.price > 0.10) return;
       if (!isSubscribed) return;
       if (tick && tick.symbol === stock.symbol) {
@@ -93,8 +85,6 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
         if (tick.volume > 0) {
           setVolume(prev => Math.max(prev, tick.volume));
         }
-        setLastUpdated(new Date());
-        setIsRealtime(true);
       }
     });
 
@@ -117,6 +107,14 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
     return { hasRealDepth, displayedAsks, displayedBids, total, askRatio, bidRatio };
   }, [orderBook, viewMode]);
 
+  const source = orderBook?.symbol === stock.symbol && hasRealDepth ? orderBook.dataSource : undefined;
+  const labels: Record<string, string> = {
+    kiwoom_ws: '키움 WS 호가', kiwoom_rest: '키움 REST 호가',
+    upbit_rest: '업비트 REST 호가', binance_rest: '바이낸스 REST 호가', mock: '모의 호가',
+  };
+  const depthLabel = source && labels[source] || (hasRealDepth ? '출처 미확인' :
+    stock.market === 'US' ? '해외 단일가 (호가 미제공)' : '호가 미수신');
+  const depthTime = source && labels[source] && orderBook?.timestamp ? new Date(orderBook.timestamp) : null;
   const assetUnit = stock.market === 'COIN' ? (stock.baseCurrency || '코인') : '주';
 
   return (
@@ -125,29 +123,14 @@ export const OrderBookWidget = React.memo(({ stock }: OrderBookWidgetProps) => {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <h4 className="font-bold text-sm tablet:text-[15px] text-finance-text">
-            실시간 10단계 호가창
+            10단계 호가창
           </h4>
-          {(stock.market === 'COIN' && hasRealDepth) || (stock.market !== 'COIN' && stock.market !== 'US' && isRealtime && hasRealDepth) ? (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] tablet:text-[11px] font-bold bg-finance-accent/15 text-finance-accent border border-finance-accent/30 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-finance-accent animate-pulse" />
-              {stock.market === 'COIN'
-                ? `${stock.exchange === 'UPBIT' ? '업비트 실시간' : '바이낸스 실시간'}`
-                : '키움 실시간'}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] tablet:text-[11px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 whitespace-nowrap">
-              {stock.market === 'COIN'
-                ? '호가 연결 중'
-                : stock.market === 'US'
-                ? '해외 단일가 (호가 미제공)'
-                : hasRealDepth
-                ? '키움 REST 호가'
-                : '키움 호가 미연결'}
-            </span>
-          )}
-          {isRealtime && (
-            <span className="text-[10px] tablet:text-[11px] text-finance-sub-text font-mono tabular-nums">
-              {lastUpdated.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          <span className="text-[11px] font-bold text-finance-sub-text">
+            {depthLabel}
+          </span>
+          {depthTime && Number.isFinite(depthTime.getTime()) && (
+            <span className="text-[10px] text-finance-sub-text tabular-nums">
+              {source === 'upbit_rest' ? '기준' : '수신'} {depthTime.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false })} KST
             </span>
           )}
         </div>
