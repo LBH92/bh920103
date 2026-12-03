@@ -58,22 +58,22 @@ interface RssFeedSource {
 const KOREAN_FINANCIAL_FEEDS: RssFeedSource[] = [
   {
     name: '한국경제',
+    url: 'https://www.hankyung.com/feed/finance', // 한경 증권·금융
+    defaultCategory: 'market',
+  },
+  {
+    name: '한국경제',
+    url: 'https://www.hankyung.com/feed/economy', // 한경 경제
+    defaultCategory: 'economy',
+  },
+  {
+    name: '한국경제',
     url: 'https://www.hankyung.com/feed/all-news',
     defaultCategory: 'market',
   },
   {
-    name: '매일경제',
-    url: 'https://www.mk.co.kr/rss/50200011/', // 매경 증권
-    defaultCategory: 'market',
-  },
-  {
-    name: '매일경제',
-    url: 'https://www.mk.co.kr/rss/30100041/', // 매경 경제
-    defaultCategory: 'economy',
-  },
-  {
-    name: '동아일보',
-    url: 'https://rss.donga.com/economy.xml', // 동아 경제
+    name: '연합뉴스',
+    url: 'https://www.yna.co.kr/rss/economy.xml', // 연합뉴스 경제
     defaultCategory: 'economy',
   },
 ];
@@ -82,6 +82,7 @@ class NewsApiService {
   private cache = new Map<string, CacheEntry>();
   private inFlight = new Map<string, Promise<NewsResponse>>();
   private allFeedsCache: { items: NewsItem[]; expiresAt: number } | null = null;
+  private feedFailureBackoff = new Map<string, number>();
   private defaultTtlMs = 60 * 1000; // 60 seconds server cache
 
   /**
@@ -184,6 +185,10 @@ class NewsApiService {
    * Fetch and parse a single RSS feed
    */
   private async fetchSingleRssFeed(source: RssFeedSource): Promise<NewsItem[]> {
+    const backoffUntil = this.feedFailureBackoff.get(source.url) || 0;
+    if (Date.now() < backoffUntil) {
+      return [];
+    }
     try {
       const res = await fetch(source.url, {
         headers: {
@@ -194,7 +199,7 @@ class NewsApiService {
       });
 
       if (!res.ok) {
-        console.warn(`[NewsAPI] Feed ${source.name} returned HTTP ${res.status}`);
+        this.feedFailureBackoff.set(source.url, Date.now() + 10 * 60 * 1000);
         return [];
       }
 
@@ -269,8 +274,8 @@ class NewsApiService {
       }
 
       return items;
-    } catch (err: any) {
-      console.warn(`[NewsAPI] Error fetching RSS feed ${source.name} (${source.url}):`, err.message);
+    } catch {
+      this.feedFailureBackoff.set(source.url, Date.now() + 10 * 60 * 1000);
       return [];
     }
   }

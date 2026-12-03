@@ -17,7 +17,8 @@ import {
   ArrowDownRight, 
   SlidersHorizontal,
   RefreshCw,
-  X
+  X,
+  Bell
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Stock } from '../../types';
@@ -30,6 +31,7 @@ import { isUSStockSymbol, getStockUniqueKey } from '../../utils/stocks/ticker';
 import { stockRepository } from '../../services/stockRepository';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { MockTradeModal } from '../portfolio/MockTradeModal';
+import { SetPriceAlertModal } from './SetPriceAlertModal';
 import {
   inferStockCurrency,
   inferStockExchange,
@@ -63,6 +65,7 @@ export const TabletStockTradingView: React.FC = () => {
   const [isLeftCollapsed, setIsLeftCollapsed] = useState<boolean>(false);
   const [activeRightTab, setActiveRightTab] = useState<'orderbook' | 'metrics' | 'news' | 'community'>('orderbook');
   const [isTradeModalOpen, setIsTradeModalOpen] = useState<boolean>(false);
+  const [isAlertModalOpen, setIsAlertModalOpen] = useState<boolean>(false);
 
   // Selected Stock Realtime Detail State (check tracked stocks first, then remote selection)
   const activeStock = useMemo(() => {
@@ -421,8 +424,21 @@ export const TabletStockTradingView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right: Quick Actions (Watchlist, Mock Trade, Link) */}
+              {/* Right: Quick Actions (Alert, Watchlist, Desktop Mock Trade, Link) */}
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (!requireAuth('알림 설정')) return;
+                    setIsAlertModalOpen(true);
+                  }}
+                  className="flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl border border-finance-border bg-finance-sub-bg hover:bg-finance-card text-finance-text text-xs font-bold transition-colors cursor-pointer"
+                  title="종목 가격·급등락 알림 설정"
+                  aria-label="종목 알림 설정"
+                >
+                  <Bell className="w-4 h-4 text-amber-500" />
+                  <span className="hidden sm:inline">알림</span>
+                </button>
+
                 <button
                   onClick={() => toggleWatchlist(activeStock.symbol)}
                   className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs tablet:text-[13px] font-bold transition-all whitespace-nowrap ${
@@ -437,7 +453,7 @@ export const TabletStockTradingView: React.FC = () => {
 
                 <button
                   onClick={() => setIsTradeModalOpen(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-finance-accent hover:opacity-90 text-white text-xs tablet:text-[13px] font-bold transition-all shadow-xs active:scale-95 cursor-pointer whitespace-nowrap"
+                  className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-xl bg-finance-accent hover:opacity-90 text-white text-xs tablet:text-[13px] font-bold transition-all shadow-xs active:scale-95 cursor-pointer whitespace-nowrap"
                 >
                   <TrendingUp className="w-3.5 h-3.5" />
                   <span>모의 매매</span>
@@ -586,6 +602,17 @@ export const TabletStockTradingView: React.FC = () => {
           symbol={activeStock.symbol}
           stockName={activeStock.name}
           initialType="BUY"
+        />
+      )}
+
+      {/* Per-Stock Price & Alert Modal */}
+      {activeStock && isAlertModalOpen && (
+        <SetPriceAlertModal
+          isOpen={isAlertModalOpen}
+          onClose={() => setIsAlertModalOpen(false)}
+          symbol={activeStock.symbol}
+          symbolName={activeStock.name}
+          currentPrice={activeStock.price}
         />
       )}
     </div>

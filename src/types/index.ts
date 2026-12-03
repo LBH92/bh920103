@@ -430,8 +430,12 @@ export interface AppNotification {
     indexValue?: number;
     market?: string;
     sidecarStatus?: string;
+    isRealtime?: boolean;
+    delayLabel?: string;
+    basis?: 'daily_close' | 'short_term' | 'volume_20d' | 'target_price' | 'news' | 'calendar' | 'market_session';
+    deepLinkTab?: 'stocks' | 'news' | 'calendar' | 'alerts' | 'insight';
   };
-  targetType: 'stock' | 'market' | 'general';
+  targetType: 'stock' | 'market' | 'general' | 'news' | 'calendar';
   read: boolean; // 읽음 / 읽지 않음 상태 구분
   createdAt: string;
   timestamp: string;
@@ -439,13 +443,26 @@ export interface AppNotification {
 
 export interface UserNotificationSettings {
   uid: string;
-  browserPushEnabled: boolean;          // 브라우저 Notification API 푸시 알림
-  surgeGainEnabled: boolean;            // 관심종목 급등 알림
-  surgeGainThreshold: number;           // 급등 기준 등락률 (%) e.g. 3.0, 5.0
-  surgeLossEnabled: boolean;            // 관심종목 급락 알림
-  surgeLossThreshold: number;           // 급락 기준 등락률 (%) e.g. -3.0, -5.0
+  masterEnabled?: boolean;              // 전체 알림 ON/OFF
+  browserPushEnabled: boolean;          // 브라우저/앱 푸시 알림
+  surgeGainEnabled: boolean;            // 급상승 알림
+  surgeGainThreshold: number;           // 급등 기준 등락률 (%) 기본 5.0
+  surgeLossEnabled: boolean;            // 급락 알림
+  surgeLossThreshold: number;           // 급락 기준 등락률 (%) 기본 -5.0
+  shortTermSurgeEnabled?: boolean;      // 단기 급등락 알림 (5분 윈도우)
+  shortTermThreshold?: number;          // 단기 급등락 기준 (%) 기본 3.0
+  watchlistAlertEnabled?: boolean;      // 관심종목 주가 변동 알림
+  targetPriceEnabled?: boolean;         // 목표가 상향·하향 돌파 알림
   volumeSurgeEnabled: boolean;          // 거래량 급증 알림
-  volumeSurgeThreshold: number;         // 거래량 급증 기준 (%) e.g. 200
+  volumeSurgeThreshold: number;         // 거래량 급증 기준 (%) 기본 200
+  newsAlertEnabled?: boolean;           // 관심종목 주요 뉴스 알림
+  economicAlertEnabled?: boolean;       // 주요 경제지표 발표 알림
+  marketOpenCloseEnabled?: boolean;     // 국내·미국 증시 개장·마감 알림
+  markets?: {
+    kr: boolean;
+    us: boolean;
+    coin: boolean;
+  };
   cooldownMinutes: number;              // 동일 종목 재알림 방지 쿨다운 시간(분)
   soundEnabled: boolean;                // 알림 효과음 재생
   quietHoursEnabled: boolean;           // 방해금지 시간대 설정

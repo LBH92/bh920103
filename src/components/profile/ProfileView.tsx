@@ -25,6 +25,7 @@ import { UserAiSettingsModal } from './UserAiSettingsModal';
 import { InquiryForm } from '../user/InquiryForm';
 import { MyInquiries } from '../user/MyInquiries';
 import { AppInfoView } from './AppInfoView';
+import { NotificationSettingsPanel } from '../alerts/NotificationSettingsPanel';
 import { dedupeById } from '../../utils/dedupe';
 
 export const ProfileView: React.FC = () => {
@@ -266,6 +267,17 @@ export const ProfileView: React.FC = () => {
           내가 쓴 댓글 ({myComments.length})
         </button>
         <button
+          onClick={() => setProfileTab('settings')}
+          className={`px-4 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 ${
+            profileTab === 'settings'
+              ? 'bg-white dark:bg-[#1a1f2e] text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Bell className="w-3.5 h-3.5 text-amber-500" />
+          <span>알림 설정</span>
+        </button>
+        <button
           onClick={() => setProfileTab('inquiries')}
           className={`px-4 py-2 text-xs font-bold rounded-xl transition-all ${
             profileTab === 'inquiries'
@@ -363,6 +375,10 @@ export const ProfileView: React.FC = () => {
              <MyInquiries />
           </div>
         </div>
+      )}
+
+      {profileTab === 'settings' && (
+        <NotificationSettingsPanel onOpenTargetPriceTab={() => setActiveTab('alerts')} />
       )}
 
       {profileTab === 'info' && (

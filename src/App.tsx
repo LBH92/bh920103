@@ -16,7 +16,7 @@ import { Suspense, lazy } from 'react';
 
 
 
-// Resilient Lazy Loader with automatic retry on temporary network/module load hiccups
+// Resilient Lazy Loader with single retry and safe fallback (no infinite reload loop)
 const lazyWithRetry = <T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ) =>
@@ -24,9 +24,22 @@ const lazyWithRetry = <T extends React.ComponentType<any>>(
     try {
       return await factory();
     } catch (err) {
-      console.warn('[LazyLoader] Dynamic import failed, retrying after short backoff...', err);
-      await new Promise(res => setTimeout(res, 400));
-      return await factory();
+      console.warn('[LazyLoader] Dynamic import failed, retrying once...', err);
+      try {
+        await new Promise(res => setTimeout(res, 500));
+        return await factory();
+      } catch (retryErr) {
+        console.error('[LazyLoader] Final lazy import failure:', retryErr);
+        // Return a safe fallback component module instead of throwing or reloading infinitely
+        return {
+          default: (() => (
+            <div className="p-8 text-center text-slate-300">
+              <h3 className="text-lg font-bold text-rose-400 mb-2">모듈 로딩 안내</h3>
+              <p className="text-sm text-slate-400">화면을 불러오는 중 일시적인 네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.</p>
+            </div>
+          )) as unknown as T
+        };
+      }
     }
   });
 
@@ -119,6 +132,37 @@ const MainLayout: React.FC = () => {
       });
     };
   }, []);
+
+  // Wire unified Android Native + Web Push FCM lifecycle, foreground toast, and tap deep-linking
+  useEffect(() => {
+    let unsubFg: (() => void) | undefined;
+    let unsubLink: (() => void) | undefined;
+    import('./services/fcmPushService').then(({ fcmPushService }) => {
+      fcmPushService.syncUserSession(user?.id || null).catch(() => {});
+
+      unsubFg = fcmPushService.onForegroundMessage(payload => {
+        showToast(`${payload.title}${payload.body ? ` — ${payload.body}` : ''}`, 'info');
+      });
+
+      unsubLink = fcmPushService.onDeepLinkNavigation(target => {
+        if (target.stockSymbol) {
+          navigateToStock(target.stockSymbol);
+        } else if (target.tab === 'news') {
+          setActiveTab('news');
+        } else if (target.tab === 'calendar') {
+          setActiveTab('calendar');
+        } else if (target.tab === 'insight') {
+          setActiveTab('insight');
+        } else {
+          setActiveTab('alerts');
+        }
+      });
+    });
+    return () => {
+      unsubFg?.();
+      unsubLink?.();
+    };
+  }, [user?.id, navigateToStock, setActiveTab, showToast]);
 
   // Manage banner visibility based on activeTab / selectedSymbol
   useEffect(() => {
@@ -242,15 +286,15 @@ const MainLayout: React.FC = () => {
     <div className="h-[100dvh] flex flex-col bg-finance-bg text-finance-text font-sans transition-colors duration-150">
       <Navbar />
 
-      <div className="flex-1 flex overflow-hidden pt-[64px] md:pt-[60px]">
+      <div className="flex-1 flex overflow-hidden">
         {/* Left Panel - Fixed width on Desktop (>= 1280px) */}
         <div className="hidden xl:flex flex-col w-64 border-r border-finance-border bg-finance-card overflow-hidden">
           <LeftSidebar />
         </div>
 
-        {/* Center Content - Flex 1, independent scroll */}
+        {/* Center Content - Flex 1, starts immediately below sticky Navbar */}
         <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-          <div className="flex-1 p-2 sm:p-4 lg:p-6 pb-24 md:pb-6">
+          <div data-testid="main-content-start" className="flex-1 px-2 pt-1 sm:px-4 sm:pt-3 lg:px-6 lg:pt-4 pb-24 md:pb-6">
             <ErrorBoundary key={`${publicRoute ? JSON.stringify(publicRoute) : activeTab}-${selectedSymbol || ''}-${selectedIndexSymbol || ''}-${selectedPostId || ''}`} fallbackTitle="화면을 불러오는 중 문제가 발생했습니다.">
               {renderActiveView()}
             </ErrorBoundary>

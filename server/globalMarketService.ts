@@ -165,6 +165,18 @@ const GLOBAL_TICKERS: TickerConfig[] = [
     delayLabel: '20분 지연',
   },
   {
+    id: 'hangseng',
+    category: 'asia',
+    name: '항셍 지수 (Hang Seng)',
+    symbol: '^HSI',
+    ticker: '^HSI',
+    currency: 'HKD',
+    unit: 'pt',
+    provider: 'HKEX / Yahoo Finance',
+    delayStatus: 'delayed_20m',
+    delayLabel: '20분 지연',
+  },
+  {
     id: 'shanghai',
     category: 'asia',
     name: '상하이 종합',

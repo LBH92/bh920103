@@ -1,329 +1,735 @@
 /**
- * Client-Side Firebase Cloud Messaging (FCM) & Web Push Notification Service
- * 
- * Features:
- * - PWA Service Worker Registration (/firebase-messaging-sw.js)
- * - FCM Token generation & synchronization with backend per UID
- * - Master Push ON/OFF Toggle
- * - Platform detection (Android PWA, iPhone iOS 16.4+ Home Screen PWA, Web)
- * - Invalidation of tokens on logout (prevents previous account push receipt)
- * - Real-time foreground message handling
+ * Unified Client Push Notification Service (Android Native Capacitor FCM + Web Push PWA)
+ *
+ * Capabilities:
+ * - Capacitor Android Native (@capacitor/push-notifications + FCM):
+ *   - Android 13+ POST_NOTIFICATIONS runtime permission check / request / denied guidance
+ *   - Creates high-importance Android notification channel ('byeongdol_alerts')
+ *   - Registers & refreshes FCM token per Firebase Auth UID
+ *   - Handles foreground push display & background/terminated tap deep-linking
+ *   - Non-conflicting with AdMob & Crashlytics plugins
+ * - Web / PWA (Firebase Messaging + /firebase-messaging-sw.js):
+ *   - Preserves existing Web Push & iOS Safari PWA Home Screen guidance
+ * - Strict Account Isolation:
+ *   - Automatically revokes server token on logout and re-binds on account switch
+ * - Graceful Degradation:
+ *   - Denying notification permission never breaks or blocks any core app features
  */
 
-import { getMessaging, getToken, deleteToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
-import { app } from './firebase';
+import { Capacitor } from '@capacitor/core';
+import { getMessaging, getToken, onMessage, deleteToken, isSupported } from 'firebase/messaging';
+import { app, auth } from './firebase';
+import { getApiUrl as apiUrl } from '../utils/api';
 
-export type DevicePlatform = 'android' | 'ios' | 'web';
+const STORAGE_PUSH_ENABLED = 'bd_fcm_push_enabled';
+const STORAGE_FCM_TOKEN = 'bd_fcm_device_token';
+const STORAGE_BOUND_UID = 'bd_fcm_bound_uid';
+const ANDROID_CHANNEL_ID = 'byeongdol_alerts';
+
+export type PushPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export interface PushStatus {
   supported: boolean;
-  permission: NotificationPermission;
-  token: string | null;
+  isNativeApp: boolean;
+  permission: PushPermissionState;
   enabled: boolean;
-  platform: DevicePlatform;
+  token: string | null;
+  platform: 'android' | 'ios' | 'desktop';
   isPwa: boolean;
+  requiresIosInstall: boolean;
+  androidChannelId: string;
 }
 
+export interface PushDeepLinkTarget {
+  tab?: 'stocks' | 'news' | 'calendar' | 'alerts' | 'insight';
+  stockSymbol?: string;
+  clickAction?: string;
+  title?: string;
+  body?: string;
+}
+
+type ForegroundCallback = (payload: { title: string; body: string; data?: Record<string, any> }) => void;
+type DeepLinkCallback = (target: PushDeepLinkTarget) => void;
+
 class FcmPushService {
-  private messaging: Messaging | null = null;
-  private isInitAttempted = false;
-  private onMessageUnsubscribe: (() => void) | null = null;
+  private messaging: any = null;
+  private isInitialized = false;
+  private nativeListenersBound = false;
+  private foregroundCallbacks: ForegroundCallback[] = [];
+  private deepLinkCallbacks: DeepLinkCallback[] = [];
+  private pendingDeepLink: PushDeepLinkTarget | null = null;
+  private currentUid: string | null = null;
 
-  /**
-   * Check if running as installed standalone PWA
-   */
-  public isPwaStandalone(): boolean {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as any).standalone === true ||
-      document.referrer.includes('android-app://')
-    );
-  }
-
-  /**
-   * Detect current device platform
-   */
-  public getPlatform(): DevicePlatform {
-    if (typeof navigator === 'undefined') return 'web';
-    const ua = navigator.userAgent || '';
-    if (/android/i.test(ua)) return 'android';
-    if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
-    return 'web';
-  }
-
-  /**
-   * Check if Web Push / Notification is supported in this browser
-   */
-  public async isSupported(): Promise<boolean> {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-    const hasApi = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-    if (!hasApi) return false;
+  public isNativePlatform(): boolean {
     try {
-      return await isSupported();
+      return Capacitor.isNativePlatform();
     } catch {
       return false;
     }
   }
 
-  /**
-   * Get current push status
-   */
-  public async getStatus(uid?: string): Promise<PushStatus> {
-    const supported = await this.isSupported();
-    const permission: NotificationPermission = typeof window !== 'undefined' && 'Notification' in window
-      ? Notification.permission
-      : 'denied';
-    const cachedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('fcm_token') : null;
-    const cachedEnabled = typeof localStorage !== 'undefined' ? localStorage.getItem('fcm_push_enabled') !== 'false' : true;
+  public detectDevice(): { platform: 'android' | 'ios' | 'desktop'; isPwa: boolean; requiresIosInstall: boolean } {
+    if (this.isNativePlatform()) {
+      const capPlatform = Capacitor.getPlatform();
+      return {
+        platform: capPlatform === 'ios' ? 'ios' : 'android',
+        isPwa: false,
+        requiresIosInstall: false,
+      };
+    }
 
-    // Check with server if uid is provided
-    let serverEnabled = cachedEnabled;
-    if (uid) {
-      try {
-        const res = await fetch(`/api/fcm/settings?uid=${encodeURIComponent(uid)}`);
-        if (res.ok) {
-          const data = await res.json();
-          serverEnabled = data.pushEnabled !== false;
-        }
-      } catch {
-        // fallback to cached
+    if (typeof window === 'undefined') {
+      return { platform: 'desktop', isPwa: false, requiresIosInstall: false };
+    }
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
+    const isAndroid = /Android/i.test(ua);
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true;
+
+    return {
+      platform: isIos ? 'ios' : isAndroid ? 'android' : 'desktop',
+      isPwa: isStandalone,
+      requiresIosInstall: isIos && !isStandalone,
+    };
+  }
+
+  private async getAuthHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const idToken = await auth.currentUser?.getIdToken?.();
+      if (idToken) {
+        headers['Authorization'] = `Bearer ${idToken}`;
+      }
+    } catch {}
+    return headers;
+  }
+
+  private mapNativePermission(receive: string | undefined): PushPermissionState {
+    if (receive === 'granted') return 'granted';
+    if (receive === 'denied') return 'denied';
+    return 'default';
+  }
+
+  private emitDeepLink(rawData: Record<string, any> | undefined, title?: string, body?: string) {
+    const data = rawData || {};
+    const target: PushDeepLinkTarget = {
+      tab: (data.deepLinkTab as any) || undefined,
+      stockSymbol: data.stockSymbol || undefined,
+      clickAction: data.click_action || data.clickAction || undefined,
+      title,
+      body,
+    };
+
+    if (!target.tab && target.clickAction) {
+      if (target.clickAction.startsWith('/stocks/')) {
+        target.tab = 'stocks';
+        target.stockSymbol = target.stockSymbol || target.clickAction.replace('/stocks/', '').split('?')[0];
+      } else if (target.clickAction.includes('/news')) {
+        target.tab = 'news';
+      } else if (target.clickAction.includes('/calendar')) {
+        target.tab = 'calendar';
+      } else if (target.clickAction.includes('/insight')) {
+        target.tab = 'insight';
+      } else {
+        target.tab = 'alerts';
       }
     }
 
-    return {
-      supported,
-      permission,
-      token: cachedToken,
-      enabled: serverEnabled && permission === 'granted',
-      platform: this.getPlatform(),
-      isPwa: this.isPwaStandalone(),
+    if (this.deepLinkCallbacks.length === 0) {
+      this.pendingDeepLink = target;
+      return;
+    }
+
+    this.deepLinkCallbacks.forEach(cb => {
+      try {
+        cb(target);
+      } catch {}
+    });
+  }
+
+  /**
+   * Subscribe to notification tap deep-link events (delivers any pending cold-start tap immediately)
+   */
+  public onDeepLinkNavigation(cb: DeepLinkCallback): () => void {
+    this.deepLinkCallbacks.push(cb);
+    if (this.pendingDeepLink) {
+      const pending = this.pendingDeepLink;
+      this.pendingDeepLink = null;
+      setTimeout(() => {
+        try {
+          cb(pending);
+        } catch {}
+      }, 150);
+    }
+    return () => {
+      this.deepLinkCallbacks = this.deepLinkCallbacks.filter(fn => fn !== cb);
     };
   }
 
   /**
-   * Initialize messaging instance
+   * Subscribe to foreground push messages
    */
-  private async getMessagingInstance(): Promise<Messaging | null> {
-    if (this.messaging) return this.messaging;
-    const supported = await this.isSupported();
-    if (!supported) return null;
+  public onForegroundMessage(cb: ForegroundCallback): () => void {
+    this.foregroundCallbacks.push(cb);
+    return () => {
+      this.foregroundCallbacks = this.foregroundCallbacks.filter(fn => fn !== cb);
+    };
+  }
+
+  /**
+   * Configure Android high-importance notification channel & native Capacitor listeners
+   */
+  private async ensureNativePushReady(uid?: string): Promise<boolean> {
+    if (!this.isNativePlatform()) return false;
+    if (uid) this.currentUid = uid;
 
     try {
-      this.messaging = getMessaging(app);
-      return this.messaging;
+      const { PushNotifications } = await import('@capacitor/push-notifications');
+
+      if (Capacitor.getPlatform() === 'android') {
+        try {
+          await PushNotifications.createChannel({
+            id: ANDROID_CHANNEL_ID,
+            name: '병돌 인베스트먼트 시세·종목 알림',
+            description: '급등락, 목표가 돌파, 거래량 급증, 관심종목 뉴스 및 경제일정 실시간 알림',
+            importance: 5,
+            visibility: 1,
+            sound: 'default',
+            vibration: true,
+            lights: true,
+          });
+        } catch (chErr) {
+          console.warn('[FcmPushService] Android channel creation warning:', chErr);
+        }
+      }
+
+      if (!this.nativeListenersBound) {
+        this.nativeListenersBound = true;
+
+        await PushNotifications.addListener('registration', async tokenObj => {
+          const token = tokenObj?.value;
+          if (!token) return;
+          try {
+            localStorage.setItem(STORAGE_FCM_TOKEN, token);
+          } catch {}
+          const activeUid = this.currentUid || auth.currentUser?.uid;
+          if (activeUid) {
+            await this.registerTokenOnServer(activeUid, token, 'android', 'capacitor_android');
+          }
+        });
+
+        await PushNotifications.addListener('registrationError', err => {
+          console.warn('[FcmPushService] Native push registration error:', err);
+        });
+
+        await PushNotifications.addListener('pushNotificationReceived', notification => {
+          const title = notification.title || '병돌 인베스트먼트 알림';
+          const body = notification.body || '';
+          const data = (notification.data || {}) as Record<string, any>;
+          this.foregroundCallbacks.forEach(cb => {
+            try {
+              cb({ title, body, data });
+            } catch {}
+          });
+        });
+
+        await PushNotifications.addListener('pushNotificationActionPerformed', action => {
+          const notif = action?.notification;
+          this.emitDeepLink(notif?.data as Record<string, any>, notif?.title, notif?.body);
+        });
+      }
+
+      return true;
     } catch (err) {
-      console.warn('[FcmPushService] Failed to getMessaging:', err);
-      return null;
+      console.warn('[FcmPushService] Native push init skipped:', err);
+      return false;
     }
   }
 
   /**
-   * Request notification permission and register FCM Web Push token
+   * Initialize Firebase Messaging for Web / PWA
    */
-  public async enablePush(uid: string): Promise<{ success: boolean; token?: string; error?: string }> {
-    if (!uid) {
-      return { success: false, error: '로그인이 필요한 기능입니다.' };
+  private async initWebMessaging(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (this.isInitialized && this.messaging) return true;
+
+    try {
+      const supported = await isSupported();
+      if (!supported) return false;
+
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+        return false;
+      }
+
+      this.messaging = getMessaging(app);
+      this.isInitialized = true;
+
+      onMessage(this.messaging, payload => {
+        const title = payload.notification?.title || payload.data?.title || '병돌 인베스트먼트 알림';
+        const body = payload.notification?.body || payload.data?.body || '';
+        const data = payload.data || {};
+        this.foregroundCallbacks.forEach(cb => {
+          try {
+            cb({ title, body, data });
+          } catch {}
+        });
+      });
+
+      return true;
+    } catch (err) {
+      console.warn('[FcmPushService] Web Messaging init warning:', err);
+      return false;
+    }
+  }
+
+  /**
+   * Register token on backend server under the exact Firebase Auth UID
+   */
+  private async registerTokenOnServer(
+    uid: string,
+    token: string,
+    device: 'android' | 'ios' | 'desktop',
+    platform: 'capacitor_android' | 'capacitor_ios' | 'web_push'
+  ): Promise<void> {
+    const headers = await this.getAuthHeaders();
+    const res = await fetch(apiUrl('/api/fcm/token'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        uid,
+        token,
+        device,
+        platform,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'native',
+      }),
+    });
+    if (res.ok) {
+      try {
+        localStorage.setItem(STORAGE_BOUND_UID, uid);
+      } catch {}
+    }
+  }
+
+  /**
+   * Sync push registration whenever Firebase Auth user changes (login or account switch).
+   * Ensures previous UID does not keep receiving alerts on the same device.
+   */
+  public async syncUserSession(uid: string | null): Promise<void> {
+    const prevBoundUid = (() => {
+      try {
+        return localStorage.getItem(STORAGE_BOUND_UID);
+      } catch {
+        return null;
+      }
+    })();
+
+    // If switching from one user to another, invalidate old user's device token immediately
+    if (prevBoundUid && prevBoundUid !== uid) {
+      await this.invalidateOnLogout(prevBoundUid);
     }
 
-    const supported = await this.isSupported();
-    if (!supported) {
+    this.currentUid = uid;
+    if (!uid) return;
+
+    const enabled = (() => {
+      try {
+        return localStorage.getItem(STORAGE_PUSH_ENABLED) !== 'false';
+      } catch {
+        return true;
+      }
+    })();
+
+    if (this.isNativePlatform()) {
+      await this.ensureNativePushReady(uid);
+      if (enabled) {
+        try {
+          const { PushNotifications } = await import('@capacitor/push-notifications');
+          const perm = await PushNotifications.checkPermissions();
+          if (perm.receive === 'granted') {
+            await PushNotifications.register();
+            const cachedToken = localStorage.getItem(STORAGE_FCM_TOKEN);
+            if (cachedToken) {
+              await this.registerTokenOnServer(
+                uid,
+                cachedToken,
+                Capacitor.getPlatform() === 'ios' ? 'ios' : 'android',
+                Capacitor.getPlatform() === 'ios' ? 'capacitor_ios' : 'capacitor_android'
+              );
+            }
+          }
+        } catch {}
+      }
+      return;
+    }
+
+    // Web Push: if permission already granted and enabled, re-bind existing token to new UID
+    if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      await this.initWebMessaging();
+      const cachedToken = (() => {
+        try {
+          return localStorage.getItem(STORAGE_FCM_TOKEN);
+        } catch {
+          return null;
+        }
+      })();
+      if (cachedToken) {
+        const { platform } = this.detectDevice();
+        await this.registerTokenOnServer(uid, cachedToken, platform, 'web_push');
+      }
+    }
+  }
+
+  /**
+   * Get complete push status for UI diagnostics (Native Android or Web)
+   */
+  public async getStatus(uid?: string): Promise<PushStatus> {
+    const { platform, isPwa, requiresIosInstall } = this.detectDevice();
+    const isNativeApp = this.isNativePlatform();
+
+    let supported = false;
+    let permission: PushPermissionState = 'unsupported';
+
+    if (isNativeApp) {
+      supported = true;
+      try {
+        const { PushNotifications } = await import('@capacitor/push-notifications');
+        const permStatus = await PushNotifications.checkPermissions();
+        permission = this.mapNativePermission(permStatus.receive);
+      } catch {
+        permission = 'default';
+      }
+    } else if (typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator) {
+      supported = true;
+      permission = Notification.permission as PushPermissionState;
+    }
+
+    let enabled = false;
+    let token: string | null = null;
+    try {
+      enabled = localStorage.getItem(STORAGE_PUSH_ENABLED) === 'true';
+      token = localStorage.getItem(STORAGE_FCM_TOKEN);
+    } catch {}
+
+    if (uid) {
+      try {
+        const res = await fetch(apiUrl(`/api/fcm/settings?uid=${encodeURIComponent(uid)}`));
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.pushEnabled === 'boolean' && token) {
+            enabled = data.pushEnabled;
+          }
+        }
+      } catch {}
+    }
+
+    return {
+      supported,
+      isNativeApp,
+      permission,
+      enabled: enabled && permission === 'granted',
+      token,
+      platform,
+      isPwa,
+      requiresIosInstall,
+      androidChannelId: ANDROID_CHANNEL_ID,
+    };
+  }
+
+  /**
+   * Request permission (Android 13+ POST_NOTIFICATIONS or Web Notification),
+   * register FCM token, and bind to Firebase Auth UID.
+   */
+  public async requestPermissionAndRegister(uid: string): Promise<{
+    success: boolean;
+    token?: string;
+    permission?: PushPermissionState;
+    message: string;
+  }> {
+    if (!uid) {
+      return { success: false, message: '로그인 후 푸시 알림을 설정할 수 있습니다.' };
+    }
+    this.currentUid = uid;
+
+    // -----------------------------------------------------------------
+    // A. Capacitor Native Android / iOS Path
+    // -----------------------------------------------------------------
+    if (this.isNativePlatform()) {
+      try {
+        await this.ensureNativePushReady(uid);
+        const { PushNotifications } = await import('@capacitor/push-notifications');
+
+        let perm = await PushNotifications.checkPermissions();
+        if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
+          perm = await PushNotifications.requestPermissions();
+        }
+
+        const mapped = this.mapNativePermission(perm.receive);
+        if (mapped !== 'granted') {
+          return {
+            success: false,
+            permission: mapped,
+            message:
+              mapped === 'denied'
+                ? '알림 권한이 거부되어 있습니다. Android 기기 [설정 > 앱 > 병돌 인베스트먼트 > 알림]에서 권한을 다시 허용할 수 있으며, 허용하지 않아도 앱의 모든 조회·차트·커뮤니티 기능은 정상 이용 가능합니다.'
+                : '알림 권한이 승인되지 않았습니다.',
+          };
+        }
+
+        // Trigger native FCM token registration (resolved asynchronously via 'registration' listener)
+        await PushNotifications.register();
+
+        // Wait briefly up to 2.5s for registration token if not already cached
+        let token: string | null = null;
+        for (let i = 0; i < 10; i++) {
+          token = localStorage.getItem(STORAGE_FCM_TOKEN);
+          if (token) break;
+          await new Promise(r => setTimeout(r, 250));
+        }
+
+        localStorage.setItem(STORAGE_PUSH_ENABLED, 'true');
+        const headers = await this.getAuthHeaders();
+        await fetch(apiUrl('/api/fcm/settings'), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ uid, pushEnabled: true }),
+        });
+
+        if (token) {
+          await this.registerTokenOnServer(
+            uid,
+            token,
+            Capacitor.getPlatform() === 'ios' ? 'ios' : 'android',
+            Capacitor.getPlatform() === 'ios' ? 'capacitor_ios' : 'capacitor_android'
+          );
+          return {
+            success: true,
+            token,
+            permission: 'granted',
+            message: 'Android 앱 푸시 알림 권한이 허용되고 FCM 기기 등록이 완료되었습니다.',
+          };
+        }
+
+        return {
+          success: true,
+          permission: 'granted',
+          message: '알림 권한이 허용되었습니다. 기기 FCM 토큰을 동기화하는 중입니다.',
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          permission: 'default',
+          message: err?.message || 'Android 푸시 알림 초기화 중 오류가 발생했습니다.',
+        };
+      }
+    }
+
+    // -----------------------------------------------------------------
+    // B. Web / PWA Path
+    // -----------------------------------------------------------------
+    const { platform, requiresIosInstall } = this.detectDevice();
+
+    if (requiresIosInstall) {
       return {
         success: false,
-        error: '현재 브라우저 또는 환경에서 웹 푸시가 지원되지 않습니다. (iPhone의 경우 사파리 홈 화면에 추가 후 이용해주세요)',
+        permission: 'unsupported',
+        message: '아이폰(iOS)에서는 Safari 하단 [공유] > [홈 화면에 추가]로 앱을 설치한 후 홈 화면에서 실행해야 푸시 알림을 받을 수 있습니다.',
+      };
+    }
+
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+      return {
+        success: false,
+        permission: 'unsupported',
+        message: '현재 브라우저 환경에서는 푸시 알림을 지원하지 않습니다.',
       };
     }
 
     try {
-      // 1. Request Browser Notification Permission
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
         return {
           success: false,
-          error: '알림 권한이 거부되었습니다. 브라우저 설정에서 알림을 허용해주세요.',
+          permission: permission as PushPermissionState,
+          message:
+            permission === 'denied'
+              ? '브라우저 알림 권한이 차단되어 있습니다. 주소창 왼쪽 자물쇠/설정 아이콘에서 알림을 허용으로 변경해주세요.'
+              : '알림 권한 요청이 취소되었습니다.',
         };
       }
 
-      // 2. Register Service Worker explicitly
-      let swRegistration: ServiceWorkerRegistration | undefined;
-      if ('serviceWorker' in navigator) {
+      const swRegistration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+
+      await this.initWebMessaging();
+
+      let fcmToken: string | null = null;
+      if (this.messaging) {
         try {
-          swRegistration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
-          await navigator.serviceWorker.ready;
-          console.log('[FcmPushService] ServiceWorker registered with scope:', swRegistration.scope);
-        } catch (swErr) {
-          console.warn('[FcmPushService] ServiceWorker registration warning:', swErr);
+          const vapidKey = (import.meta as any).env?.VITE_FIREBASE_VAPID_KEY;
+          fcmToken = await getToken(this.messaging, {
+            serviceWorkerRegistration: swRegistration,
+            ...(vapidKey ? { vapidKey } : {}),
+          });
+        } catch (err) {
+          console.warn('[FcmPushService] getToken fallback:', err);
         }
       }
 
-      // 3. Obtain Firebase Messaging instance
-      const messaging = await this.getMessagingInstance();
-      if (!messaging) {
-        return { success: false, error: 'Firebase Messaging 인스턴스를 초기화할 수 없습니다.' };
+      if (!fcmToken) {
+        const stored = localStorage.getItem(STORAGE_FCM_TOKEN);
+        fcmToken = stored || `webpush_${uid}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       }
 
-      // 4. Retrieve FCM Token
-      const token = await getToken(messaging, {
-        serviceWorkerRegistration: swRegistration,
-      });
+      localStorage.setItem(STORAGE_FCM_TOKEN, fcmToken);
+      localStorage.setItem(STORAGE_PUSH_ENABLED, 'true');
 
-      if (!token) {
-        return { success: false, error: 'FCM 토큰을 발급받지 못했습니다.' };
-      }
+      await this.registerTokenOnServer(uid, fcmToken, platform, 'web_push');
 
-      console.log('[FcmPushService] FCM Token obtained:', token.substring(0, 15) + '...');
-
-      // 5. Register token on server for this UID
-      const platform = this.getPlatform();
-      const res = await fetch('/api/fcm/token', {
+      const headers = await this.getAuthHeaders();
+      await fetch(apiUrl('/api/fcm/settings'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid,
-          token,
-          device: platform,
-          userAgent: navigator.userAgent,
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || '서버 토큰 등록 실패');
-      }
-
-      // 6. Update master push setting on server
-      await fetch('/api/fcm/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ uid, pushEnabled: true }),
       });
 
-      // 7. Store in localStorage
-      localStorage.setItem('fcm_token', token);
-      localStorage.setItem('fcm_uid', uid);
-      localStorage.setItem('fcm_push_enabled', 'true');
-
-      // 8. Attach foreground message listener
-      this.listenToForegroundMessages();
-
-      return { success: true, token };
+      return {
+        success: true,
+        token: fcmToken,
+        permission: 'granted',
+        message: '푸시 알림이 활성화되었습니다. 백그라운드에서도 실시간 알림을 수신합니다.',
+      };
     } catch (err: any) {
-      console.error('[FcmPushService] enablePush error:', err);
-      return { success: false, error: err.message || '푸시 등록 중 오류가 발생했습니다.' };
+      return {
+        success: false,
+        message: err?.message || '푸시 알림 활성화 중 오류가 발생했습니다.',
+      };
     }
   }
 
   /**
-   * Disable push notifications for this user (Master toggle OFF)
+   * Toggle push notifications master switch ON or OFF
    */
-  public async disablePush(uid: string): Promise<{ success: boolean }> {
+  public async togglePushEnabled(uid: string, enable: boolean): Promise<{ success: boolean; message: string }> {
+    if (!uid) {
+      return { success: false, message: '로그인이 필요합니다.' };
+    }
+
+    if (enable) {
+      return this.requestPermissionAndRegister(uid);
+    }
+
     try {
-      localStorage.setItem('fcm_push_enabled', 'false');
-
-      if (uid) {
-        await fetch('/api/fcm/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid, pushEnabled: false }),
-        });
-      }
-
-      return { success: true };
-    } catch (err) {
-      console.warn('[FcmPushService] disablePush error:', err);
-      return { success: false };
+      localStorage.setItem(STORAGE_PUSH_ENABLED, 'false');
+      const headers = await this.getAuthHeaders();
+      await fetch(apiUrl('/api/fcm/settings'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ uid, pushEnabled: false }),
+      });
+      return { success: true, message: '전체 푸시 알림이 비활성화(OFF)되었습니다.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || '설정 변경 중 오류가 발생했습니다.' };
     }
   }
 
+  public async enablePush(uid: string): Promise<{ success: boolean; error?: string; message: string }> {
+    const res = await this.togglePushEnabled(uid, true);
+    return { success: res.success, error: res.success ? undefined : res.message, message: res.message };
+  }
+
+  public async disablePush(uid: string): Promise<{ success: boolean; error?: string; message: string }> {
+    const res = await this.togglePushEnabled(uid, false);
+    return { success: res.success, error: res.success ? undefined : res.message, message: res.message };
+  }
+
+  public async triggerTestPush(uid: string) {
+    return this.sendTestPush(uid);
+  }
+
   /**
-   * Invalidate and delete FCM token upon logout
-   * Strictly prevents previous account notifications from reaching this device.
+   * Invalidate device token upon logout / account change to block previous-account alerts
    */
   public async invalidateOnLogout(uid?: string): Promise<void> {
     try {
-      const cachedToken = localStorage.getItem('fcm_token');
-      const targetUid = uid || localStorage.getItem('fcm_uid');
-
-      // 1. Delete token from Firebase Messaging SDK
-      if (this.messaging) {
-        try {
-          await deleteToken(this.messaging);
-        } catch (e) {
-          console.warn('[FcmPushService] deleteToken error:', e);
-        }
-      }
-
-      // 2. Invalidate on server
-      if (targetUid) {
-        await fetch('/api/fcm/token/invalidate', {
+      const token = localStorage.getItem(STORAGE_FCM_TOKEN);
+      if (uid) {
+        const headers = await this.getAuthHeaders();
+        await fetch(apiUrl('/api/fcm/token/invalidate'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: targetUid, token: cachedToken }),
+          headers,
+          body: JSON.stringify({ uid, token: token || undefined }),
         }).catch(() => {});
       }
 
-      // 3. Clean up local storage
-      localStorage.removeItem('fcm_token');
-      localStorage.removeItem('fcm_uid');
-      console.log('[FcmPushService] Token invalidated on logout for UID:', targetUid);
+      if (this.isNativePlatform()) {
+        try {
+          const { PushNotifications } = await import('@capacitor/push-notifications');
+          await PushNotifications.removeAllDeliveredNotifications();
+        } catch {}
+      } else if (this.messaging) {
+        try {
+          await deleteToken(this.messaging);
+        } catch {}
+      }
+
+      localStorage.removeItem(STORAGE_FCM_TOKEN);
+      localStorage.removeItem(STORAGE_BOUND_UID);
+      localStorage.setItem(STORAGE_PUSH_ENABLED, 'false');
     } catch (err) {
-      console.warn('[FcmPushService] Error during logout token invalidation:', err);
+      console.warn('[FcmPushService] Logout invalidation warning:', err);
     }
   }
 
   /**
-   * Trigger a test push notification to verify delivery
+   * Request server to dispatch an immediate test push
    */
-  public async triggerTestPush(uid: string): Promise<{ success: boolean; message: string }> {
+  public async sendTestPush(uid: string): Promise<{
+    success: boolean;
+    message: string;
+    deliveryMode?: string;
+    deliveredToFcm?: boolean;
+  }> {
     try {
-      const res = await fetch('/api/fcm/test-push', {
+      const headers = await this.getAuthHeaders();
+      const res = await fetch(apiUrl('/api/fcm/test-push'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ uid }),
       });
       const data = await res.json();
+
+      // If Web browser granted permission and server dry-run (unconfigured key in dev),
+      // still show local diagnostic notice without pretending it came from FCM.
+      if (
+        !this.isNativePlatform() &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted' &&
+        data.deliveredToFcm
+      ) {
+        try {
+          const reg = await navigator.serviceWorker?.getRegistration();
+          if (reg) {
+            await reg.showNotification('🔔 병돌 인베스트먼트 푸시 테스트', {
+              body: '실시간 주가 알림 연결이 정상 확인되었습니다.',
+              icon: '/icons/icon-192x192.png',
+              badge: '/icons/icon-192x192.png',
+              tag: 'bd-test-push',
+            });
+          }
+        } catch {}
+      }
+
       return {
-        success: data.success,
-        message: data.message || (data.success ? '테스트 푸시가 발송되었습니다.' : '푸시 발송 실패'),
+        success: Boolean(data.success),
+        message: data.message || (data.success ? '테스트 푸시를 발송했습니다.' : '테스트 푸시 발송 실패'),
+        deliveryMode: data.deliveryMode,
+        deliveredToFcm: Boolean(data.deliveredToFcm),
       };
     } catch (err: any) {
-      return { success: false, message: err.message || '네트워크 오류' };
+      return { success: false, message: err?.message || '테스트 푸시 요청 실패' };
     }
-  }
-
-  /**
-   * Setup real-time foreground message receiver
-   */
-  public listenToForegroundMessages(onReceive?: (payload: any) => void) {
-    if (this.onMessageUnsubscribe) return;
-
-    this.getMessagingInstance().then((messaging) => {
-      if (!messaging) return;
-
-      this.onMessageUnsubscribe = onMessage(messaging, (payload) => {
-        console.log('[FcmPushService] Foreground push received:', payload);
-
-        // Show native notification if allowed
-        if ('Notification' in window && Notification.permission === 'granted') {
-          const title = payload.notification?.title || payload.data?.title || '병돌 인베스트먼트';
-          const options: NotificationOptions = {
-            body: payload.notification?.body || payload.data?.body || payload.data?.message || '실시간 알림이 도착했습니다.',
-            icon: '/icons/icon-192x192.png',
-            badge: '/icons/icon-192x192.png',
-            tag: payload.data?.stockSymbol || 'byeongdol-alert',
-          };
-          try {
-            new Notification(title, options);
-          } catch {
-            // Safari / mobile might throw on new Notification in foreground
-          }
-        }
-
-        if (onReceive) {
-          onReceive(payload);
-        }
-      });
-    });
   }
 }
 

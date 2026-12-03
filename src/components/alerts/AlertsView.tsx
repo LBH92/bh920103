@@ -33,6 +33,7 @@ import { notificationService } from '../../services/notificationService';
 import { fcmPushService, PushStatus } from '../../services/fcmPushService';
 import { SetPriceAlertModal } from '../stocks/SetPriceAlertModal';
 import { WatchlistNotificationSettingsModal } from './WatchlistNotificationSettingsModal';
+import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { inferStockCurrency, formatMoney } from '../../utils/currency';
 import { dedupeById } from '../../utils/dedupe';
 
@@ -51,7 +52,16 @@ export const AlertsView: React.FC = () => {
   } = useApp();
 
   // Top Level Tab: 'notifications' (알림 피드) vs 'price_alerts' (실시간 목표가 알림) vs 'rules' (조건 설정) vs 'push_settings' (푸시 알림 설정)
-  const [activeMainTab, setActiveMainTab] = useState<'notifications' | 'price_alerts' | 'rules' | 'push_settings'>('price_alerts');
+  const [activeMainTab, setActiveMainTab] = useState<'notifications' | 'price_alerts' | 'rules' | 'push_settings'>(() => {
+    try {
+      const requested = sessionStorage.getItem('bd_alerts_initial_tab');
+      if (requested === 'push_settings' || requested === 'notifications' || requested === 'rules' || requested === 'price_alerts') {
+        sessionStorage.removeItem('bd_alerts_initial_tab');
+        return requested;
+      }
+    } catch {}
+    return 'price_alerts';
+  });
 
   // Price Alert Modal State
   const [isPriceAlertModalOpen, setIsPriceAlertModalOpen] = useState(false);
@@ -1110,7 +1120,12 @@ export const AlertsView: React.FC = () => {
       {/* ======================================================== */}
       {activeMainTab === 'push_settings' && (
         <div className="space-y-6">
-          {/* Main Push Toggle Card */}
+          {/* Unified P2 Granular Notification Settings Panel (8 Alert Types, Markets, Custom %, DND, Android/Web FCM) */}
+          <NotificationSettingsPanel
+            onOpenTargetPriceTab={() => setActiveMainTab('price_alerts')}
+          />
+
+          {/* Legacy Push Diagnostics & Platform Guide Card */}
           <div className="p-6 rounded-2xl bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-start gap-4">

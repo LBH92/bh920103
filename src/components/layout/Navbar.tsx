@@ -176,28 +176,13 @@ export const Navbar: React.FC = () => {
   return (
     <>
       <header className="sticky top-0 z-40 w-full border-b border-finance-border bg-finance-card/95 backdrop-blur-md">
-        {/* Mobile Rolling Ticker Ribbon (28px height) */}
+        {/* Global 20-Indicator Rolling Ticker Ribbon (Mobile 26px / Desktop 28px) */}
         <MobileRollingTicker />
-
-        {/* Top Real-time Market Ticker Ribbon (Desktop) */}
-        <div className="hidden sm:flex items-center justify-between px-4 py-1.5 text-xs tablet:text-[11.5px] text-finance-sub-text border-b border-finance-border bg-finance-sub-bg/60">
-           <div className="flex gap-4">
-              <span className="font-medium">{marketStatus.statusLabel}</span>
-              <KstClock />
-           </div>
-           <div className="flex gap-4 font-mono font-medium tabular-nums">
-              {indices.map(idx => (
-                <span key={idx.symbol} className="whitespace-nowrap">
-                  {idx.symbol}: {idx.value.toLocaleString()} <span className={idx.changePercent >= 0 ? 'text-finance-up' : 'text-finance-down'}>({idx.changePercent >= 0 ? '+' : ''}{idx.changePercent}%)</span>
-                </span>
-              ))}
-           </div>
-        </div>
         
-        {/* Main Navigation Bar (Mobile height 44-48px) */}
-        <nav className="max-w-[95rem] mx-auto px-4 py-2 md:py-3 flex items-center justify-between gap-3">
+        {/* Main Navigation Bar (Mobile height 44px) */}
+        <nav className="max-w-[95rem] mx-auto px-3 sm:px-4 py-1.5 md:py-2.5 flex items-center justify-between gap-2 sm:gap-3">
            <div className="flex items-center gap-6 tablet:gap-3 min-w-0">
-             <button onClick={() => setActiveTab('home')} className="brand-logo text-xl tablet:text-[20px] font-black text-finance-text tracking-tight hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap">병돌 인베스트먼트</button>
+             <button onClick={() => setActiveTab('home')} className="brand-logo text-lg sm:text-xl tablet:text-[20px] font-black text-finance-text tracking-tight hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap">병돌 인베스트먼트</button>
              <div className="hidden md:flex gap-1.5 tablet:gap-1 items-center nav-items-wrapper overflow-x-auto no-scrollbar">
                {mainNavItems.map(item => (
                  <button 
@@ -215,13 +200,30 @@ export const Navbar: React.FC = () => {
                ))}
              </div>
            </div>
-           <div className="flex items-center gap-2 tablet:gap-1.5 shrink-0">
-              <button onClick={() => setIsSearchOpen(true)} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors" title="종목 및 기능 검색"><Search className="w-4 h-4" /></button>
-              <button onClick={toggleTheme} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors" title="화면 모드 전환">{isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-finance-accent" />}</button>
+           <div className="flex items-center gap-1.5 sm:gap-2 tablet:gap-1.5 shrink-0">
+              <button onClick={() => setIsSearchOpen(true)} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors" title="종목 및 기능 검색" aria-label="종목 및 기능 검색"><Search className="w-4 h-4" /></button>
+              <button
+                onClick={() => setActiveTab('alerts')}
+                className={`relative p-2 tablet:p-1.5 rounded-xl transition-colors ${
+                  activeTab === 'alerts'
+                    ? 'bg-finance-accent/15 text-finance-accent'
+                    : 'text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg'
+                }`}
+                title="알림 및 푸시 설정"
+                aria-label="알림 및 푸시 설정"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </span>
+                )}
+              </button>
+              <button onClick={toggleTheme} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors" title="화면 모드 전환" aria-label="화면 모드 전환">{isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-finance-accent" />}</button>
               {isAuthenticated ? (
-                <button onClick={() => setProfileDropdownOpen(!profileDropdownOpen)} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors"><User className="w-4 h-4" /></button>
+                <button onClick={() => setProfileDropdownOpen(!profileDropdownOpen)} className="p-2 tablet:p-1.5 rounded-xl text-finance-sub-text hover:text-finance-text hover:bg-finance-sub-bg transition-colors" aria-label="프로필 메뉴"><User className="w-4 h-4" /></button>
               ) : (
-                <button onClick={() => setIsAuthModalOpen(true)} className="px-3.5 py-1.5 tablet:px-3 tablet:py-1 rounded-lg bg-finance-accent text-white text-xs tablet:text-[12px] font-bold hover:opacity-90 shadow-xs transition-opacity whitespace-nowrap">로그인</button>
+                <button onClick={() => setIsAuthModalOpen(true)} className="px-3 sm:px-3.5 py-1.5 tablet:px-3 tablet:py-1 rounded-lg bg-finance-accent text-white text-xs tablet:text-[12px] font-bold hover:opacity-90 shadow-xs transition-opacity whitespace-nowrap">로그인</button>
               )}
               <button 
                 data-mobile-toggle="true"

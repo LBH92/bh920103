@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
+import { initializeApp, getApps, getApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import fs from 'fs';
@@ -12,14 +12,14 @@ try {
   }
 } catch (e) {}
 
+const projectId = config.projectId || process.env.FCM_PROJECT_ID || 'calm-coder-vkx2q';
+
 const app = !getApps().length
   ? initializeApp({
-      projectId: config.projectId || 'calm-coder-vkx2q',
+      credential: applicationDefault(),
+      projectId,
     })
   : getApp();
-
-console.log('Firebase Admin Config:', config);
-console.log('Project ID:', config.projectId || 'calm-coder-vkx2q');
 
 export const adminAuth = getAuth(app);
 export const adminDb = config.firestoreDatabaseId

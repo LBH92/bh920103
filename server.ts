@@ -118,6 +118,14 @@ import {
   getActiveUserWatchlists,
   clearUserAlertCooldowns,
   clearServerNotifications,
+  getUserNotificationPreferences,
+  saveUserNotificationPreferences,
+  evaluateWatchlistNewsAlerts,
+  evaluateMarketOpenCloseAlerts,
+  evaluateEconomicCalendarAlerts,
+  flushAlertEngineStateSync,
+  getAlertEngineDiagnostics,
+  QuoteFreshnessMeta,
 } from './server/userAlertEngine';
 import {
   generateAiStockBriefing,
@@ -216,6 +224,8 @@ export async function runRealKiwoomMarketEvaluation(
     // 2. Fetch real quotes concurrently (bounded) for monitored symbols
     // (Uses serverCache & kiwoom stockPriceCache so multiple users watching the same stock share 1 fetch)
     const realStocks: Stock[] = [];
+    const quoteMetaBySymbol: Record<string, QuoteFreshnessMeta> = {};
+    const evalNowMs = Date.now();
     await mapWithConcurrency(Array.from(symbolSet), 6, async (sym) => {
       try {
         const res = await fetchRealStockDataWithSource(sym);
@@ -223,10 +233,18 @@ export async function runRealKiwoomMarketEvaluation(
           res.stock && 
           res.stock.price > 0 && 
           !isNaN(res.stock.price) && 
-          res.stock.volume >= 0 &&
-          Math.abs(res.stock.changePercent) <= 30 // Guard against corrupted data / outliers
+          res.stock.volume >= 0
         ) {
           realStocks.push(res.stock);
+          const isUs = res.stock.market === 'US' || /^[A-Z]{1,5}(\.[A-Z])?$/.test(res.stock.symbol);
+          const isCoin = res.stock.market === 'COIN' || res.stock.symbol.startsWith('KRW-');
+          quoteMetaBySymbol[res.stock.symbol] = {
+            isRealtime: !isUs && res.dataSource !== 'mock',
+            delayLabel: isCoin ? '실시간 (Upbit)' : isUs ? '15분 지연 (Yahoo)' : '실시간 (KRX)',
+            asOfMs: evalNowMs,
+            isMock: res.dataSource === 'mock',
+            marketSession: 'OPEN',
+          };
         }
       } catch {
         // Safe skip on single symbol network/rate-limit error
@@ -244,9 +262,12 @@ export async function runRealKiwoomMarketEvaluation(
       updateQueryServiceData(realStocks, realIndices, latestFx);
     } catch {}
 
-    // 5. Run Market-Wide and User Anomaly Evaluation on REAL Kiwoom Data
+    // 5. Run Market-Wide and User Anomaly Evaluation on shared server quotes
     evaluateMarketData(realStocks, realIndices);
-    const notifications = evaluateUserAlertRules(realStocks, realIndices);
+    const notifications = evaluateUserAlertRules(realStocks, realIndices, {
+      nowMs: evalNowMs,
+      quoteMetaBySymbol,
+    });
     return notifications;
   } catch (err) {
     console.warn('[RealMarketMonitor] Error running evaluation:', err);
@@ -256,11 +277,28 @@ export async function runRealKiwoomMarketEvaluation(
 
 // Background Periodic Evaluation Loop (runs every 15 seconds, deduplicated & tracked)
 let isEvaluatingBackground = false;
+let lastExtendedAlertCheckMs = 0;
 const bgEvalInterval = setInterval(async () => {
   if (isEvaluatingBackground) return;
   isEvaluatingBackground = true;
   try {
     await runRealKiwoomMarketEvaluation();
+
+    // Run shared News / Market Open-Close / Economic Calendar evaluation every 60s
+    const now = Date.now();
+    if (now - lastExtendedAlertCheckMs >= 60 * 1000) {
+      lastExtendedAlertCheckMs = now;
+      evaluateMarketOpenCloseAlerts(now);
+      evaluateEconomicCalendarAlerts(now);
+      if (getActiveUserWatchlists().length > 0) {
+        try {
+          const newsRes = await newsApiService.getNews('', 'all', 1, 30);
+          if (newsRes?.items?.length) {
+            evaluateWatchlistNewsAlerts(newsRes.items, {}, now);
+          }
+        } catch {}
+      }
+    }
   } catch (err) {
     console.warn('[RealMarketMonitor] Background interval error:', err);
   } finally {
@@ -2482,16 +2520,29 @@ ${articleEntries}
   });
 
   // -------------------------------------------------------------
-  // FCM Web Push Endpoints (Per-UID Token & Master Push Settings)
+  // FCM Push & User Alert Preference Endpoints (Per-UID Isolated)
   // -------------------------------------------------------------
-  // Register or refresh client FCM token for specific UID
-  app.post('/api/fcm/token', (req, res) => {
+  const verifyOptionalUidOwnership = async (req: express.Request, targetUid: string): Promise<boolean> => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return true;
+    const token = authHeader.slice(7).trim();
+    if (!token) return true;
+    const decoded = await verifyFirebaseIdToken(token);
+    if (!decoded) return false;
+    return decoded.uid === targetUid;
+  };
+
+  // Register or refresh client FCM token for specific UID (Android Native & Web Push)
+  app.post('/api/fcm/token', async (req, res) => {
     try {
-      const { uid, token, device, userAgent } = req.body;
+      const { uid, token, device, platform, userAgent } = req.body;
       if (!uid || !token) {
         return res.status(400).json({ error: 'uid와 token이 필요합니다.' });
       }
-      const result = fcmServerService.registerToken({ uid, token, device, userAgent });
+      if (!(await verifyOptionalUidOwnership(req, uid))) {
+        return res.status(403).json({ error: '본인 계정의 푸시 토큰만 등록할 수 있습니다.' });
+      }
+      const result = fcmServerService.registerToken({ uid, token, device, platform, userAgent });
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -2499,11 +2550,14 @@ ${articleEntries}
   });
 
   // Invalidate tokens upon logout (prevents previous account push receipt)
-  app.post('/api/fcm/token/invalidate', (req, res) => {
+  app.post('/api/fcm/token/invalidate', async (req, res) => {
     try {
       const { uid, token } = req.body;
       if (!uid) {
         return res.status(400).json({ error: 'uid가 필요합니다.' });
+      }
+      if (!(await verifyOptionalUidOwnership(req, uid))) {
+        return res.status(403).json({ error: '본인 계정의 푸시 토큰만 해제할 수 있습니다.' });
       }
       const result = fcmServerService.invalidateToken(uid, token);
       res.json(result);
@@ -2512,20 +2566,47 @@ ${articleEntries}
     }
   });
 
-  // Get user push settings
+  // Get user push settings (legacy toggle)
   app.get('/api/fcm/settings', (req, res) => {
     const uid = (req.query.uid as string) || 'default';
     res.json(fcmServerService.getUserSettings(uid));
   });
 
   // Update user push settings (Master toggle ON / OFF)
-  app.post('/api/fcm/settings', (req, res) => {
+  app.post('/api/fcm/settings', async (req, res) => {
     const { uid, pushEnabled } = req.body;
     if (!uid || typeof pushEnabled !== 'boolean') {
       return res.status(400).json({ error: 'uid와 pushEnabled(boolean)이 필요합니다.' });
     }
+    if (!(await verifyOptionalUidOwnership(req, uid))) {
+      return res.status(403).json({ error: '본인 계정의 알림 설정만 변경할 수 있습니다.' });
+    }
     const updated = fcmServerService.updateUserSettings(uid, pushEnabled);
+    saveUserNotificationPreferences(uid, { masterEnabled: pushEnabled, browserPushEnabled: pushEnabled });
     res.json(updated);
+  });
+
+  // Get full per-user notification preferences (8 alert types, markets, custom %, DND)
+  app.get('/api/fcm/preferences', (req, res) => {
+    const uid = (req.query.uid as string) || 'default';
+    res.json(getUserNotificationPreferences(uid));
+  });
+
+  // Save full per-user notification preferences (persisted across PM2 restarts)
+  app.post('/api/fcm/preferences', async (req, res) => {
+    try {
+      const { uid, ...prefs } = req.body || {};
+      if (!uid || typeof uid !== 'string') {
+        return res.status(400).json({ error: 'uid가 필요합니다.' });
+      }
+      if (!(await verifyOptionalUidOwnership(req, uid))) {
+        return res.status(403).json({ error: '본인 계정의 알림 설정만 저장할 수 있습니다.' });
+      }
+      const updated = saveUserNotificationPreferences(uid, prefs);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   // Dispatch immediate test push to registered user devices
@@ -2535,6 +2616,9 @@ ${articleEntries}
       if (!uid) {
         return res.status(400).json({ error: 'uid가 필요합니다.' });
       }
+      if (!(await verifyOptionalUidOwnership(req, uid))) {
+        return res.status(403).json({ error: '본인 계정의 기기로만 테스트 푸시를 보낼 수 있습니다.' });
+      }
       const result = await fcmServerService.sendTestPush(uid);
       res.json(result);
     } catch (err: any) {
@@ -2542,9 +2626,12 @@ ${articleEntries}
     }
   });
 
-  // FCM Diagnostics & Statistics
+  // FCM & Alert Engine Diagnostics
   app.get('/api/fcm/stats', (_req, res) => {
-    res.json(fcmServerService.getStats());
+    res.json({
+      ...fcmServerService.getStats(),
+      alertEngine: getAlertEngineDiagnostics(),
+    });
   });
 
   // -------------------------------------------------------------
@@ -2984,6 +3071,8 @@ ${articleEntries}
     clientOrderBookStreams.clear();
 
     kiwoomApiService.cleanup();
+    flushAlertEngineStateSync();
+    fcmServerService.flushToDiskSync();
     await flushLastValidStockCache();
 
     server.close(() => {

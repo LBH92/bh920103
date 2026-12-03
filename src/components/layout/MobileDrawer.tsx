@@ -400,10 +400,10 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
             </div>
           </section>
 
-          {/* 5. 계정 & 설정 (Account) */}
+          {/* 5. 계정 & 설정 (Account & Settings) */}
           <section className="space-y-1.5">
             <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">
-              계정 (Account)
+              계정 및 설정 (Settings)
             </h4>
             <div className="space-y-0.5">
               <button
@@ -416,13 +416,18 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
               >
                 <div className="flex items-center gap-2.5">
                   <User className="w-4 h-4 text-slate-500" />
-                  <span>내 프로필 & 설정</span>
+                  <span>내 프로필 & 계정 설정</span>
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
               <button
-                onClick={() => handleNav('alerts')}
+                onClick={() => {
+                  try {
+                    sessionStorage.setItem('bd_alerts_initial_tab', 'push_settings');
+                  } catch {}
+                  handleNav('alerts');
+                }}
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                   activeTab === 'alerts'
                     ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold'
@@ -431,7 +436,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
               >
                 <div className="flex items-center gap-2.5">
                   <Bell className="w-4 h-4 text-amber-500" />
-                  <span>가격 알림 센터</span>
+                  <span>설정 · 알림 설정 (푸시/주가/목표가)</span>
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
