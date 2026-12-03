@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.stockinsight.app',
-  appName: 'Stock Insight',
+  appId: 'com.byeongdol.investment',
+  appName: '병돌 인베스트먼트',
   webDir: 'dist'
 };
 
