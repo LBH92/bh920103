@@ -1034,7 +1034,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               prev.length === freshIndices.length &&
               prev.every((p, idx) => {
                 const n = freshIndices[idx];
-                return p.symbol === n.symbol && p.value === n.value && p.change === n.change && p.changePercent === n.changePercent;
+                return p.symbol === n.symbol && p.value === n.value && p.change === n.change &&
+                  p.changePercent === n.changePercent && p.dataSource === n.dataSource &&
+                  p.isStale === n.isStale && p.lastUpdated === n.lastUpdated;
               })
             ) {
               return prev;
