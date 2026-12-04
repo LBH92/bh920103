@@ -51,6 +51,21 @@ import { globalMarketClient } from './globalMarketClient';
 import { validateMarketTradingHours } from '../utils/marketHours';
 import { formatMoney, inferFiatCurrency, inferStockExchange, roundByCurrency } from '../utils/currency';
 
+interface OrderQuoteMetadata {
+  quoteSource?: string;
+  quoteTimestamp?: number | string;
+  isDelayedQuote?: boolean;
+}
+
+function orderQuoteMetadata(params: OrderQuoteMetadata) {
+  const time = new Date(params.quoteTimestamp ?? NaN);
+  return {
+    quoteSource: params.quoteSource || '출처 미확인',
+    ...(Number.isFinite(time.getTime()) && { quoteTimestamp: time.toISOString() }),
+    ...(params.isDelayedQuote !== undefined && { isDelayedQuote: params.isDelayedQuote }),
+  };
+}
+
 const STORAGE_KEYS = {
   VIRTUAL_HOLDINGS: 'bd_virtual_holdings',
   VIRTUAL_TRADES: 'bd_virtual_trades',
@@ -655,8 +670,7 @@ export const portfolioService = {
       reason?: string;
       exchangeRate?: number;
       idempotencyKey?: string;
-      quoteTimestamp?: number | string;
-    }
+    } & OrderQuoteMetadata
   ): Promise<MockOrder> {
     const { symbol, name, market, price, quantity, reason, orderKind = 'LIMIT', idempotencyKey, quoteTimestamp } = params;
     const currency = inferFiatCurrency(symbol, market, params.currency);
@@ -913,9 +927,7 @@ export const portfolioService = {
             currency,
             exchangeRate: params.exchangeRate,
             idempotencyKey,
-            quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-            quoteTimestamp: new Date().toISOString(),
-            isDelayedQuote: false,
+            ...orderQuoteMetadata(params),
             fills,
           };
 
@@ -1013,9 +1025,7 @@ export const portfolioService = {
       currency,
       exchangeRate: params.exchangeRate,
       idempotencyKey,
-      quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-      quoteTimestamp: new Date().toISOString(),
-      isDelayedQuote: false,
+      ...orderQuoteMetadata(params),
       fills,
     };
 
@@ -1043,8 +1053,7 @@ export const portfolioService = {
       reason?: string;
       exchangeRate?: number;
       idempotencyKey?: string;
-      quoteTimestamp?: number | string;
-    }
+    } & OrderQuoteMetadata
   ): Promise<MockOrder> {
     const { symbol, price, quantity, reason, orderKind = 'LIMIT', idempotencyKey, quoteTimestamp } = params;
 
@@ -1260,9 +1269,7 @@ export const portfolioService = {
             currency,
             exchangeRate: params.exchangeRate,
             idempotencyKey,
-            quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-            quoteTimestamp: new Date().toISOString(),
-            isDelayedQuote: false,
+            ...orderQuoteMetadata(params),
             fills,
           };
 
@@ -1356,9 +1363,7 @@ export const portfolioService = {
       currency,
       exchangeRate: params.exchangeRate,
       idempotencyKey,
-      quoteSource: isUSD ? 'Yahoo Finance API' : '키움증권 실전 API',
-      quoteTimestamp: new Date().toISOString(),
-      isDelayedQuote: false,
+      ...orderQuoteMetadata(params),
     };
 
     saveLocal(STORAGE_KEYS.MOCK_ACCOUNT, updatedAccount);
@@ -1399,13 +1404,14 @@ export const portfolioService = {
         const isUS = resolvedCurrency === 'USD';
 
         const isLiveExchange = stock.dataSource === 'kiwoom' || stock.dataSource === 'upbit' || stock.dataSource === 'binance';
+        const live = !isUS && isLiveExchange && !stock.isStale && stock.quoteAvailable !== false;
         const resolvedProvider = stock.dataSource === 'yahoo'
           ? 'Yahoo Finance API'
           : stock.dataSource === 'upbit'
           ? 'Upbit API'
           : stock.dataSource === 'binance'
           ? 'Binance API'
-          : (isUS ? 'Yahoo Finance API' : '키움증권 실전 API');
+          : stock.dataSource === 'kiwoom' ? '키움증권 API' : stock.dataSource === 'mock' ? '모의 데이터' : '출처 미확인';
 
         return {
           symbol: stock.symbol,
@@ -1416,12 +1422,12 @@ export const portfolioService = {
           currency: resolvedCurrency,
           market: stock.market,
           exchange: resolvedExchange,
-          delayLabel: stock.delayLabel || (isUS ? '15분 지연 시세' : (stock.dataSource === 'yahoo' ? '대체 시세 (지연)' : '실시간 체결가')),
-          isRealtime: !isUS && isLiveExchange,
+          delayLabel: live ? (stock.delayLabel || '실시간 체결가') : '지연·참고 시세',
+          isRealtime: live,
           provider: resolvedProvider,
-          status: stock.isStale || stock.dataSource === 'yahoo' ? 'delayed' : 'ok',
-          asOf: stock.lastUpdated || new Date().toLocaleTimeString('ko-KR'),
-          quoteTimestamp: Date.now(),
+          status: stock.quoteAvailable === false ? 'unavailable' : live ? 'ok' : 'delayed',
+          asOf: stock.lastUpdated || '시각 미확인',
+          quoteTimestamp: Date.parse(stock.lastUpdated || '') || undefined,
           bestAskPrice,
           bestBidPrice,
         };
@@ -1451,8 +1457,8 @@ export const portfolioService = {
           isRealtime: false,
           provider: foundGlobal.provider || 'Yahoo Finance Public API',
           status: foundGlobal.status || 'ok',
-          asOf: foundGlobal.lastUpdated || new Date().toLocaleTimeString('ko-KR'),
-          quoteTimestamp: Date.now(),
+          asOf: foundGlobal.lastUpdated || '시각 미확인',
+          quoteTimestamp: Date.parse(foundGlobal.lastUpdated || '') || undefined,
           bestAskPrice: foundGlobal.value,
           bestBidPrice: foundGlobal.value,
         };

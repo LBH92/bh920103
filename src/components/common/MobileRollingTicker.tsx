@@ -119,6 +119,7 @@ export const MobileRollingTicker: React.FC = () => {
   }, []);
 
   // Build exact 20-indicator array in required order (never fabricate mock values)
+  const marketOpen = getKRXMarketStatus().isOpen;
   const tickerItems: RollingTickerEntry[] = useMemo(() => {
     const groups = globalSummary?.groups;
     const usGroup = groups?.us;
@@ -228,51 +229,28 @@ export const MobileRollingTicker: React.FC = () => {
       };
     };
 
+    function indexEntry(symbol: 'KOSPI' | 'KOSDAQ', label: string, quote: typeof kospi): RollingTickerEntry {
+      const available = !!quote && Number.isFinite(quote.value) && quote.value > 0 &&
+        (quote.dataSource === 'kiwoom' || quote.dataSource === 'yahoo');
+      const live = available && quote.dataSource === 'kiwoom' && !quote.isStale && marketOpen;
+      let delayLabel = '미수신';
+      if (available) {
+        if (quote.dataSource === 'yahoo') delayLabel = 'Yahoo 지연';
+        else if (live) delayLabel = '키움 실시간';
+        else delayLabel = quote.isStale ? '키움 지연' : '키움 장마감';
+      }
+      return {
+        id: symbol.toLowerCase(), label,
+        valueText: available ? formatNumericValue(quote.value, 2) : '미수신',
+        changePercent: available ? quote.changePercent : null,
+        isRealtime: live, delayLabel, unavailable: !available,
+        target: { kind: 'index', symbol },
+      };
+    }
+
     const items: RollingTickerEntry[] = [
-      // 1. 코스피
-      kospi && kospi.value > 0
-        ? {
-            id: 'kospi',
-            label: '코스피',
-            valueText: formatNumericValue(kospi.value, 2),
-            changePercent: kospi.changePercent,
-            isRealtime: true,
-            delayLabel: '실시간',
-            unavailable: false,
-            target: { kind: 'index', symbol: 'KOSPI' },
-          }
-        : {
-            id: 'kospi',
-            label: '코스피',
-            valueText: '미수신',
-            changePercent: null,
-            isRealtime: false,
-            delayLabel: '미수신',
-            unavailable: true,
-            target: { kind: 'index', symbol: 'KOSPI' },
-          },
-      // 2. 코스닥
-      kosdaq && kosdaq.value > 0
-        ? {
-            id: 'kosdaq',
-            label: '코스닥',
-            valueText: formatNumericValue(kosdaq.value, 2),
-            changePercent: kosdaq.changePercent,
-            isRealtime: true,
-            delayLabel: '실시간',
-            unavailable: false,
-            target: { kind: 'index', symbol: 'KOSDAQ' },
-          }
-        : {
-            id: 'kosdaq',
-            label: '코스닥',
-            valueText: '미수신',
-            changePercent: null,
-            isRealtime: false,
-            delayLabel: '미수신',
-            unavailable: true,
-            target: { kind: 'index', symbol: 'KOSDAQ' },
-          },
+      indexEntry('KOSPI', '코스피', kospi),
+      indexEntry('KOSDAQ', '코스닥', kosdaq),
       // 3. 원/달러
       usdkrwEntry,
       // 4. 나스닥
@@ -312,7 +290,7 @@ export const MobileRollingTicker: React.FC = () => {
     ];
 
     return items;
-  }, [indices, exchangeRate, stocks, globalSummary]);
+  }, [indices, exchangeRate, stocks, globalSummary, marketOpen]);
 
   // Measure half-track width cleanly whenever items or viewport resize
   const measureHalfWidth = useCallback(() => {
@@ -447,7 +425,7 @@ export const MobileRollingTicker: React.FC = () => {
               : 'text-finance-sub-text/70'
           }`}
         >
-          {item.unavailable ? '' : item.isRealtime ? '●' : '지연'}
+          {item.unavailable ? '' : item.isRealtime ? '●' : item.delayLabel}
         </span>
       </button>
     );

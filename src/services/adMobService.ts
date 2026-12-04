@@ -6,7 +6,10 @@ const PRODUCTION_ANDROID_APP_ID = 'ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy';
 const PRODUCTION_ANDROID_BANNER_ID = 'ca-app-pub-xxxxxxxxxxxxxxxx/zzzzzzzzzz';
 const TEST_ANDROID_BANNER_AD_ID = 'ca-app-pub-3940256099942544/6300978111';
 
-const ACTIVE_BANNER_AD_ID = USE_PRODUCTION_ADS ? PRODUCTION_ANDROID_BANNER_ID : TEST_ANDROID_BANNER_AD_ID;
+const TEST_IOS_BANNER_AD_ID = 'ca-app-pub-3940256099942544/2934735716';
+const ACTIVE_BANNER_AD_ID = Capacitor.getPlatform() === 'ios'
+  ? TEST_IOS_BANNER_AD_ID
+  : USE_PRODUCTION_ADS ? PRODUCTION_ANDROID_BANNER_ID : TEST_ANDROID_BANNER_AD_ID;
 
 class AdMobService {
   private isInitialized = false;

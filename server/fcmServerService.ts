@@ -3,7 +3,7 @@
  *
  * Security & Architecture:
  * - FCM credentials (FIREBASE_SERVICE_ACCOUNT_JSON / GOOGLE_APPLICATION_CREDENTIALS /
- *   GCP Metadata / FCM_SERVER_KEY) remain strictly server-side in process.env.
+ *   GCP metadata) are resolved on the server.
  * - Persists token registry and user push settings atomically to disk so PM2 restarts
  *   do not lose device registrations or duplicate/leak user sessions.
  * - Strict UID isolation: registering a device token automatically revokes it from
@@ -659,7 +659,7 @@ class FcmServerService {
     if (res.deliveryMode === 'unconfigured_dry_run') {
       return {
         success: false,
-        message: `기기 토큰(${tokens.length}개)은 정상 등록되었으나, 서버 환경변수(FIREBASE_SERVICE_ACCOUNT_JSON 또는 FCM_SERVER_KEY)가 미설정 상태라 실제 FCM 전송이 보류되었습니다.`,
+        message: `기기 토큰 ${tokens.length}개가 등록되었습니다. 서버에서 FCM HTTP v1 인증 정보를 확인할 수 없어 테스트 알림을 보내지 못했습니다.`,
         sentCount: 0,
         deliveryMode: 'unconfigured_dry_run',
         deliveredToFcm: false,

@@ -309,6 +309,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				ADMOB_APP_ID = "ca-app-pub-3940256099942544~1458002511";
 				PRODUCT_BUNDLE_IDENTIFIER = com.byeongdol.investment;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -330,6 +331,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				ADMOB_APP_ID = "ca-app-pub-3940256099942544~1458002511";
 				PRODUCT_BUNDLE_IDENTIFIER = com.byeongdol.investment;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";

@@ -367,7 +367,7 @@ export const SearchModal: React.FC = () => {
                                 </>
                               ) : (
                                 <div className="text-[11px] font-semibold text-rose-500 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
-                                  {stock.market === 'COIN' ? '가상자산 시세 조회' : (stock.market === 'US' ? '미국 주식 조회' : '키움 실시간 조회')}
+                                  {stock.market === 'COIN' ? '가상자산 시세 조회' : (stock.market === 'US' ? '미국 주식 조회' : '국내 주식 시세 조회')}
                                 </div>
                               )}
                             </div>

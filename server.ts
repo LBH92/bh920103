@@ -949,7 +949,7 @@ ${articleEntries}
   // Relay Kiwoom WebSocket order book updates to all active SSE browser clients
   kiwoomApiService.onOrderBook((orderBook) => {
     if (clientOrderBookStreams.size === 0) return;
-    const payload = `data: ${JSON.stringify(orderBook)}\n\n`;
+    const payload = `data: ${JSON.stringify({ ...orderBook, dataSource: 'kiwoom_ws', timestamp: new Date().toISOString() })}\n\n`;
     for (const client of clientOrderBookStreams) {
       try {
         client.write(payload);
@@ -1796,7 +1796,7 @@ ${articleEntries}
       try {
         const kiwoomOrderBook = await kiwoomApiService.fetchOrderBook(symbol);
         if (kiwoomOrderBook && kiwoomOrderBook.asks?.length > 0) {
-          return res.json(kiwoomOrderBook);
+          return res.json({ ...kiwoomOrderBook, dataSource: 'kiwoom_rest' });
         }
       } catch (err: any) {
         console.warn(`[Server] Kiwoom fetchOrderBook fallback for ${symbol}:`, err.message);

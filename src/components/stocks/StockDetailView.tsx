@@ -274,7 +274,7 @@ export const StockDetailView: React.FC<StockDetailViewProps> = ({ symbol }) => {
           <button
             onClick={() => setIsTradeModalOpen(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md shadow-emerald-600/20 active:scale-95"
-            title="실시간 시세 기반 모의 매매"
+            title="시세 기반 모의 매매"
           >
             <TrendingUp className="w-4 h-4" />
             <span>모의 매매</span>
@@ -475,15 +475,12 @@ export const StockDetailView: React.FC<StockDetailViewProps> = ({ symbol }) => {
                   : 'bg-amber-500'
               }`}></span>
               <span>
-                {isCoin
-                  ? `${stock.exchange === 'UPBIT' ? '업비트 공식 실시간 호가' : '바이낸스 공식 Spot API'}`
-                  : stock.market === 'US'
-                  ? '글로벌 공식 시세 (USD · 15분 지연)'
-                  : stock.dataSource === 'kiwoom'
-                  ? '키움 실전 API'
-                  : stock.isStale
-                  ? '캐시 시세 (수신 지연)'
-                  : 'Yahoo 대체 시세 (지연)'}
+                {stock.isStale && '캐시 · '}
+                {stock.dataSource === 'kiwoom' ? '키움 API'
+                  : stock.dataSource === 'yahoo' ? 'Yahoo 시세 (지연)'
+                  : stock.dataSource === 'upbit' ? '업비트'
+                  : stock.dataSource === 'binance' ? '바이낸스'
+                  : stock.dataSource === 'mock' ? '모의 시세' : '출처 미확인'}
               </span>
             </div>
             {stock.lastUpdated && (
@@ -637,7 +634,7 @@ export const StockDetailView: React.FC<StockDetailViewProps> = ({ symbol }) => {
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-rose-500" />
-              <span>{isCoin ? '가상자산 실시간 시세 차트' : (stock.market === 'US' ? '미국 주식 시세 차트' : '실시간 주가 차트')}</span>
+              <span>{isCoin ? '가상자산 시세 차트' : (stock.market === 'US' ? '미국 주식 시세 차트' : '국내 주식 시세 차트')}</span>
             </h3>
             <span className="text-xs text-slate-400">
               {isCoin

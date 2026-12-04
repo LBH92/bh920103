@@ -18,8 +18,10 @@
 		}
 	},
 	"packageClassList": [
+		"AdMobPlugin",
 		"FirebaseCrashlyticsPlugin",
 		"AppPlugin",
+		"PushNotificationsPlugin",
 		"SplashScreenPlugin"
 	]
 }

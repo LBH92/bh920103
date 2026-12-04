@@ -1546,6 +1546,7 @@ export function generateOrderBook(stock: Stock) {
   
   return {
     symbol: stock.symbol,
+    dataSource: 'mock',
     currentPrice: price,
     asks,
     bids,
