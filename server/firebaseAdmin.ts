@@ -12,7 +12,7 @@ try {
   }
 } catch (e) {}
 
-const projectId = config.projectId || process.env.FCM_PROJECT_ID || 'calm-coder-vkx2q';
+const projectId = process.env.FCM_PROJECT_ID || config.projectId || 'hyun-978b2';
 
 const app = !getApps().length
   ? initializeApp({

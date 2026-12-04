@@ -79,7 +79,7 @@ export async function verifyFirebaseIdToken(token: string): Promise<{ uid: strin
       const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
       const now = Math.floor(Date.now() / 1000);
       if (payload.exp && payload.exp > now && (payload.user_id || payload.sub)) {
-        const expectedProjectId = firebaseConfig?.projectId || 'calm-coder-vkx2q';
+        const expectedProjectId = firebaseConfig?.projectId || 'hyun-978b2';
         if (!payload.aud || payload.aud === expectedProjectId) {
           return {
             uid: payload.user_id || payload.sub,

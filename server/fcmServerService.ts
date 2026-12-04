@@ -309,6 +309,9 @@ class FcmServerService {
       const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       if (rawJson && rawJson.trim().startsWith('{')) {
         const parsed = JSON.parse(rawJson) as ServiceAccountCreds;
+        if (parsed.private_key) {
+          parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+        }
         if (parsed.client_email && parsed.private_key && parsed.project_id) {
           return parsed;
         }
@@ -316,6 +319,9 @@ class FcmServerService {
       const credPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
       if (credPath && fs.existsSync(credPath)) {
         const parsed = JSON.parse(fs.readFileSync(credPath, 'utf8')) as ServiceAccountCreds;
+        if (parsed.private_key) {
+          parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+        }
         if (parsed.client_email && parsed.private_key && parsed.project_id) {
           return parsed;
         }

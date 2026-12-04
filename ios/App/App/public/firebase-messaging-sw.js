@@ -7,9 +7,9 @@ importScripts('https://www.gstatic.com/firebasejs/10.13.0/firebase-messaging-com
 // Initialize the Firebase app in the service worker script
 firebase.initializeApp({
   apiKey: "AIzaSyDgwYO4Rwh_grjUpFlLC5SD4t57MDXhJvg",
-  authDomain: "calm-coder-vkx2q.firebaseapp.com",
-  projectId: "calm-coder-vkx2q",
-  storageBucket: "calm-coder-vkx2q.firebasestorage.app",
+  authDomain: "hyun-978b2.firebaseapp.com",
+  projectId: "hyun-978b2",
+  storageBucket: "hyun-978b2.firebasestorage.app",
   messagingSenderId: "291296239961",
   appId: "1:291296239961:web:48f37f98420ba53a912c48"
 });

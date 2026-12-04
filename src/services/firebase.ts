@@ -30,6 +30,19 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+// Clear stale Firebase local storage cache / auth session if project ID changed
+try {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const cachedProj = localStorage.getItem('bd_firebase_active_project');
+    if (cachedProj && cachedProj !== firebaseConfig.projectId) {
+      localStorage.clear();
+      localStorage.setItem('bd_firebase_active_project', firebaseConfig.projectId);
+    } else if (!cachedProj) {
+      localStorage.setItem('bd_firebase_active_project', firebaseConfig.projectId);
+    }
+  }
+} catch {}
+
 // Suppress benign internal Firestore transport logs from surfacing as fatal errors
 setLogLevel('silent');
 
@@ -122,3 +135,14 @@ export async function testConnection() {
   }
 }
 testConnection();
+
+export function getActionCodeSettings() {
+  const origin = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'https://ais-dev-kocqdv6eyo4m676x7o5jyl-674682744139.asia-east1.run.app';
+  return {
+    url: origin,
+    handleCodeInApp: true,
+  };
+}
+

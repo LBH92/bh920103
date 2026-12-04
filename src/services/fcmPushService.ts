@@ -363,19 +363,29 @@ class FcmPushService {
       return;
     }
 
-    // Web Push: if permission already granted and enabled, re-bind existing token to new UID
+    // Web Push: if permission already granted and enabled, refresh and migrate FCM token for new project hyun-978b2
     if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       await this.initWebMessaging();
-      const cachedToken = (() => {
+      let freshToken: string | null = null;
+      if (this.messaging) {
         try {
-          return localStorage.getItem(STORAGE_FCM_TOKEN);
-        } catch {
-          return null;
+          const vapidKey = (import.meta as any).env?.VITE_FIREBASE_VAPID_KEY;
+          const reg = await navigator.serviceWorker?.getRegistration();
+          freshToken = await getToken(this.messaging, {
+            ...(reg ? { serviceWorkerRegistration: reg } : {}),
+            ...(vapidKey ? { vapidKey } : {}),
+          });
+        } catch (err) {
+          console.warn('[FcmPushService] Token migration getToken warning:', err);
         }
+      }
+      const tokenToUse = freshToken || (() => {
+        try { return localStorage.getItem(STORAGE_FCM_TOKEN); } catch { return null; }
       })();
-      if (cachedToken) {
+      if (tokenToUse) {
+        try { localStorage.setItem(STORAGE_FCM_TOKEN, tokenToUse); } catch {}
         const { platform } = this.detectDevice();
-        await this.registerTokenOnServer(uid, cachedToken, platform, 'web_push');
+        await this.registerTokenOnServer(uid, tokenToUse, platform, 'web_push');
       }
     }
   }

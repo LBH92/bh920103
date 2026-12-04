@@ -181,6 +181,18 @@ export const AuthModal: React.FC = () => {
                   💡 {authError.tip}
                 </p>
               )}
+              {authError.code === 'auth/email-already-in-use' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setAuthError(null);
+                  }}
+                  className="mt-2 w-full py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors"
+                >
+                  기존 계정으로 로그인하기
+                </button>
+              )}
             </div>
           )}
 

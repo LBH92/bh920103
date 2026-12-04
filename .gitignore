@@ -1,3 +1,9 @@
 node_modules
 .env
 *.local
+dist
+build
+android/app/build
+ios/App/DerivedData
+.DS_Store
+
