@@ -261,7 +261,9 @@ JSON 출력 포맷:
         list.push({ ...doc.data(), id: doc.id } as EditorialInsight);
       });
     } catch (err: any) {
-      console.warn('[EditorialContentService] getAdminInsights error (using memory cache):', err.message);
+      if (!String(err?.message || '').includes('PERMISSION_DENIED')) {
+        console.warn('[EditorialContentService] getAdminInsights error (using memory cache):', err.message);
+      }
     }
 
     // Merge in-memory insights
